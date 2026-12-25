@@ -61,3 +61,162 @@
 .animate-slide-up {
   animation: slide-up 0.22s ease-out;
 }
+
+/* ================= 3D LANDING ANIMATIONS ================= */
+.perspective-stage {
+  perspective: 1400px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+@keyframes float-3d-a {
+  0%, 100% {
+    transform: translate3d(0, 0px, 40px) rotateY(-14deg) rotateX(6deg);
+  }
+  50% {
+    transform: translate3d(0, -14px, 48px) rotateY(-10deg) rotateX(3deg);
+  }
+}
+
+@keyframes float-3d-b {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0px) rotateY(-20deg) rotateX(9deg) rotateZ(-2deg);
+  }
+  50% {
+    transform: translate3d(0, 12px, 12px) rotateY(-15deg) rotateX(6deg) rotateZ(0deg);
+  }
+}
+
+@keyframes float-badge-3d {
+  0%, 100% {
+    transform: translate3d(0, 0px, 90px);
+  }
+  50% {
+    transform: translate3d(0, -10px, 105px);
+  }
+}
+
+@keyframes float-badge-slow {
+  0%, 100% {
+    transform: translate3d(0, 0px, 75px);
+  }
+  50% {
+    transform: translate3d(0, 9px, 92px);
+  }
+}
+
+@keyframes orbit-orb {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(30px, -24px, 0) scale(1.08);
+  }
+}
+
+@keyframes scan-line {
+  0%, 100% {
+    transform: translateY(0%);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(340%);
+    opacity: 0.4;
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+  }
+}
+
+@keyframes grid-drift {
+  0% {
+    background-position: 0px 0px;
+  }
+  100% {
+    background-position: 48px 48px;
+  }
+}
+
+@keyframes sound-wave {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-float-3d-a {
+  animation: float-3d-a 6.5s ease-in-out infinite;
+}
+
+.animate-float-3d-b {
+  animation: float-3d-b 8s ease-in-out infinite;
+}
+
+.animate-float-badge {
+  animation: float-badge-3d 4.8s ease-in-out infinite;
+}
+
+.animate-float-badge-slow {
+  animation: float-badge-slow 5.6s ease-in-out infinite;
+}
+
+.animate-orbit-orb {
+  animation: orbit-orb 11s ease-in-out infinite;
+}
+
+.animate-scan-line {
+  animation: scan-line 2.6s ease-in-out infinite;
+}
+
+.animate-grid-drift {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+  animation: grid-drift 16s linear infinite;
+}
+
+.animate-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.35),
+    transparent
+  );
+  animation: shimmer-sweep 3.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.animate-sound-wave {
+  animation: sound-wave 1.8s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-3d-a,
+  .animate-float-3d-b,
+  .animate-float-badge,
+  .animate-float-badge-slow,
+  .animate-orbit-orb,
+  .animate-scan-line,
+  .animate-grid-drift,
+  .animate-sound-wave,
+  .animate-shimmer::after {
+    animation: none !important;
+  }
+}
