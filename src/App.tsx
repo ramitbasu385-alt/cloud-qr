@@ -34,7 +34,14 @@ export function App() {
             {/* Multi-Tenant Restaurant Routes */}
             <Route path="/:slug/menu" element={<MenuPage />} />
             <Route path="/:slug/track/:orderNumber" element={<TrackOrderPage />} />
-            <Route path="/:slug/kitchen" element={<KitchenPage />} />
+            <Route
+              path="/:slug/kitchen"
+              element={
+                <ProtectedRoute>
+                  <KitchenPage />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/:slug/admin"
               element={

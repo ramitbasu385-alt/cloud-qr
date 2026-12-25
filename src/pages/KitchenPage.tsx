@@ -15,8 +15,11 @@ import {
   ArrowLeft,
   Flame,
   MapPin,
+  ShieldAlert,
+  LogOut,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
 import type { Order, OrderStatus, OrderType, Restaurant } from '../types/database';
 import { elapsedMinutes, formatCurrency, formatElapsed } from '../lib/format';
 import { playNewOrderChime, unlockKitchenAudio } from '../lib/audio';
@@ -70,6 +73,7 @@ const STATUS_BADGE: Record<OrderStatus, { label: string; className: string }> = 
 
 export function KitchenPage() {
   const { slug = '' } = useParams<{ slug: string }>();
+  const { user, isSuperAdmin, signOut } = useAuth();
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -141,9 +145,10 @@ export function KitchenPage() {
     };
   }, [slug]);
 
-  // Real-time orders subscription
+  // Real-time orders subscription (only for authorized owner / super admin)
   useEffect(() => {
-    if (!restaurant?.id) return;
+    if (!restaurant?.id || !user) return;
+    if (!isSuperAdmin && restaurant.owner_id !== user.id) return;
 
     const channel = supabase
       .channel(`kitchen-orders:${restaurant.id}`)
@@ -215,7 +220,7 @@ export function KitchenPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [restaurant?.id]);
+  }, [restaurant?.id, user, isSuperAdmin, restaurant?.owner_id]);
 
   const toggleAudio = async () => {
     if (!soundEnabled) {
@@ -300,6 +305,43 @@ export function KitchenPage() {
   }
 
   const symbol = restaurant.currency_symbol || '₹';
+
+  const isAuthorized = Boolean(
+    user && (isSuperAdmin || (restaurant.owner_id && restaurant.owner_id === user.id))
+  );
+
+  if (!isAuthorized) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl bg-slate-900 border border-slate-800 p-8 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-bold">Private Kitchen Display</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Your account (<span className="font-semibold text-white">{user?.email}</span>) does not
+            have access to <span className="font-semibold text-white">{restaurant.name}</span>'s
+            kitchen board. Only this restaurant's owner can view its live orders.
+          </p>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+            >
+              <ArrowLeft className="h-4 w-4" /> Home
+            </Link>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" /> Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const tabs: Array<{ id: FilterTab; label: string; count: number; icon?: typeof UtensilsCrossed }> = [
     { id: 'all', label: 'All Orders', count: activeCounts.all },

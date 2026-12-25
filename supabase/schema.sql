@@ -509,26 +509,93 @@ create policy "Owners and super admins can delete menu items"
     ) or public.is_super_admin()
   );
 
--- ORDERS
--- Note: Public SELECT & status-only UPDATE support unauthenticated KDS tablet views
--- (/:slug/kitchen) and live customer tracking (/:slug/track/:orderNumber).
--- The `protect_order_update` trigger blocks anonymous users from editing anything
--- other than `status` and `updated_at`.
--- For strict PII hardening in high-security deployments, see README.md.
+-- Safe single-order tracking RPC (returns only the matching order for customer tracker,
+-- excluding customer_phone and GPS coordinates so public users cannot scrape PII).
+create or replace function public.get_order_tracking(
+  p_restaurant_slug text,
+  p_order_number text
+)
+returns table (
+  id uuid,
+  restaurant_id uuid,
+  order_number text,
+  customer_name text,
+  order_type text,
+  table_number text,
+  delivery_address text,
+  landmark text,
+  items jsonb,
+  subtotal numeric,
+  delivery_fee numeric,
+  total_amount numeric,
+  notes text,
+  status text,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    o.id,
+    o.restaurant_id,
+    o.order_number,
+    o.customer_name,
+    o.order_type,
+    o.table_number,
+    o.delivery_address,
+    o.landmark,
+    o.items,
+    o.subtotal,
+    o.delivery_fee,
+    o.total_amount,
+    o.notes,
+    o.status,
+    o.created_at,
+    o.updated_at
+  from public.orders o
+  join public.restaurants r on r.id = o.restaurant_id
+  where r.slug = p_restaurant_slug
+    and o.order_number = p_order_number
+  limit 1;
+$$;
+
+grant execute on function public.get_order_tracking(text, text) to anon, authenticated;
+
+-- ORDERS (Strict Multi-Tenant Privacy)
+-- Customers can place orders (validated by `enforce_order_integrity`), and track
+-- only their own order number via `get_order_tracking`.
+-- ONLY the restaurant's owner or a super admin can view/update orders in KDS & Admin.
 drop policy if exists "Public can place orders" on public.orders;
 create policy "Public can place orders"
   on public.orders for insert
   with check (true);
 
 drop policy if exists "Public can view orders for tracker and KDS" on public.orders;
-create policy "Public can view orders for tracker and KDS"
+drop policy if exists "Only owners and super admins can view orders" on public.orders;
+create policy "Only owners and super admins can view orders"
   on public.orders for select
-  using (true);
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
 
 drop policy if exists "Kitchen, owners, and super admins can update orders" on public.orders;
-create policy "Kitchen, owners, and super admins can update orders"
+drop policy if exists "Only owners and super admins can update orders" on public.orders;
+create policy "Only owners and super admins can update orders"
   on public.orders for update
-  using (true)
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  )
   with check (status in ('received', 'preparing', 'ready', 'served'));
 
 drop policy if exists "Owners and super admins can delete orders" on public.orders;

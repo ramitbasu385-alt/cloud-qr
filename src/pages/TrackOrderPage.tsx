@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -13,10 +13,29 @@ import {
   Receipt,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { Order, OrderStatus, Restaurant } from '../types/database';
+import type { OrderItem, OrderStatus, OrderType, Restaurant } from '../types/database';
 import { formatCurrency, formatDateTime } from '../lib/format';
 import { Spinner } from '../components/ui/Spinner';
 import { Badge } from '../components/ui/Badge';
+
+interface TrackedOrder {
+  id: string;
+  restaurant_id: string;
+  order_number: string;
+  customer_name: string;
+  order_type: OrderType;
+  table_number: string | null;
+  delivery_address: string | null;
+  landmark: string | null;
+  items: OrderItem[];
+  subtotal: number;
+  delivery_fee: number;
+  total_amount: number;
+  notes: string | null;
+  status: OrderStatus;
+  created_at: string;
+  updated_at: string;
+}
 
 const STEPS: Array<{
   status: OrderStatus;
@@ -57,10 +76,20 @@ export function TrackOrderPage() {
   }>();
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
-  const [order, setOrder] = useState<Order | null>(null);
+  const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
+
+  const fetchTrackedOrder = useCallback(async () => {
+    const { data, error: rpcErr } = await supabase.rpc('get_order_tracking', {
+      p_restaurant_slug: slug,
+      p_order_number: orderNumber,
+    });
+    if (rpcErr) return { data: null, error: rpcErr.message };
+    const row = Array.isArray(data) ? (data[0] as TrackedOrder | undefined) : undefined;
+    return { data: row ?? null, error: null };
+  }, [slug, orderNumber]);
 
   useEffect(() => {
     if (!slug || !orderNumber) return;
@@ -86,19 +115,14 @@ export function TrackOrderPage() {
 
       setRestaurant(rest as Restaurant);
 
-      const { data: ord, error: ordErr } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('restaurant_id', rest.id)
-        .eq('order_number', orderNumber)
-        .maybeSingle();
-
+      const { data: ord, error: ordErr } = await fetchTrackedOrder();
       if (!active) return;
 
       if (ordErr || !ord) {
-        setError(ordErr?.message ?? `Order "${orderNumber}" could not be found.`);
+        setError(ordErr ?? `Order "${orderNumber}" could not be found.`);
       } else {
-        setOrder(ord as Order);
+        setOrder(ord);
+        setLiveConnected(true);
       }
       setLoading(false);
     }
@@ -107,34 +131,25 @@ export function TrackOrderPage() {
     return () => {
       active = false;
     };
-  }, [slug, orderNumber]);
+  }, [slug, orderNumber, fetchTrackedOrder]);
 
-  // Real-time status updates via Supabase Realtime
+  // Secure live polling via single-order RPC (no public SELECT exposed on orders table)
   useEffect(() => {
-    if (!order?.id) return;
+    if (!order?.id || order.status === 'served') return;
 
-    const channel = supabase
-      .channel(`order-track:${order.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'orders',
-          filter: `id=eq.${order.id}`,
-        },
-        (payload) => {
-          setOrder(payload.new as Order);
+    const timer = window.setInterval(() => {
+      void fetchTrackedOrder().then(({ data }) => {
+        if (data) {
+          setOrder(data);
+          setLiveConnected(true);
+        } else {
+          setLiveConnected(false);
         }
-      )
-      .subscribe((status) => {
-        setLiveConnected(status === 'SUBSCRIBED');
       });
+    }, 4000);
 
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [order?.id]);
+    return () => window.clearInterval(timer);
+  }, [order?.id, order?.status, fetchTrackedOrder]);
 
   if (loading) {
     return (
@@ -286,7 +301,7 @@ export function TrackOrderPage() {
           <div className="text-xs text-slate-600 space-y-1">
             <p>
               <span className="font-semibold text-slate-800">Customer:</span>{' '}
-              {order.customer_name} ({order.customer_phone})
+              {order.customer_name}
             </p>
             {order.order_type === 'delivery' && (
               <p className="flex items-start gap-1.5">

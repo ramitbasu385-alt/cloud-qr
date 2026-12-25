@@ -174,7 +174,7 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
         customization: item.customization,
       }));
 
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('orders')
         .insert({
           restaurant_id: restaurant.id,
@@ -193,9 +193,7 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
           total_amount: grandTotal,
           notes: orderNotes.trim() || null,
           status: 'received',
-        })
-        .select('order_number')
-        .single();
+        });
 
       if (error) {
         setFormError(error.message);
@@ -205,7 +203,7 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
 
       clearCart();
       onClose();
-      navigate(`/${restaurant.slug}/track/${data?.order_number ?? orderNumber}`);
+      navigate(`/${restaurant.slug}/track/${orderNumber}`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not place order. Please try again.');
     } finally {
