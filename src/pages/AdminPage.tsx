@@ -1,0 +1,1323 @@
+import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import {
+  LayoutDashboard,
+  UtensilsCrossed,
+  Users,
+  Settings,
+  Download,
+  MessageCircle,
+  Plus,
+  Pencil,
+  Trash2,
+  QrCode,
+  ChefHat,
+  ExternalLink,
+  LogOut,
+  Lock,
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+  MapPin,
+  TrendingUp,
+  Clock,
+  ShoppingBag,
+  ShieldAlert,
+  Crown,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+import type {
+  AddOnOption,
+  CustomerSummary,
+  MenuItem,
+  Order,
+  OrderStatus,
+  Restaurant,
+} from '../types/database';
+import {
+  formatCurrency,
+  formatDateOnly,
+  formatDateTime,
+  isProActive,
+  isToday,
+} from '../lib/format';
+import { downloadCsv } from '../lib/csv';
+import { buildWhatsAppUrl } from '../lib/whatsapp';
+import { getCurrentPosition } from '../lib/haversine';
+import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
+import { Modal } from '../components/ui/Modal';
+import { Spinner } from '../components/ui/Spinner';
+import { ProLockOverlay } from '../components/ProLockOverlay';
+import { RestaurantQRModal } from '../components/RestaurantQRModal';
+
+type AdminTab = 'overview' | 'menu' | 'crm' | 'settings';
+
+interface MenuFormState {
+  id?: string;
+  name: string;
+  category: string;
+  price: string;
+  description: string;
+  image_url: string;
+  is_available: boolean;
+  is_veg: boolean;
+  add_ons_text: string; // "Extra Cheese:50, Garlic Dip:30"
+  removables_text: string; // "Onions, Coriander"
+  spice_levels_text: string; // "Mild, Medium, Hot, Extra Hot"
+}
+
+const emptyMenuForm: MenuFormState = {
+  name: '',
+  category: 'Main Course',
+  price: '',
+  description: '',
+  image_url: '',
+  is_available: true,
+  is_veg: true,
+  add_ons_text: '',
+  removables_text: 'Onions, Coriander',
+  spice_levels_text: 'Mild, Medium, Hot, Extra Hot',
+};
+
+function parseAddOns(input: string): AddOnOption[] {
+  return input
+    .split(',')
+    .map((chunk) => chunk.trim())
+    .filter(Boolean)
+    .map((chunk) => {
+      const [namePart, pricePart] = chunk.split(':').map((s) => s.trim());
+      return { name: namePart, price: Number(pricePart) || 0 };
+    })
+    .filter((opt) => opt.name.length > 0);
+}
+
+function formatAddOns(list?: AddOnOption[]): string {
+  if (!list || list.length === 0) return '';
+  return list.map((a) => `${a.name}:${a.price}`).join(', ');
+}
+
+export function AdminPage() {
+  const { slug = '' } = useParams<{ slug: string }>();
+  const { user, isSuperAdmin, signOut } = useAuth();
+
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+
+  const [qrOpen, setQrOpen] = useState(false);
+
+  // Menu CRUD modal state
+  const [menuModalOpen, setMenuModalOpen] = useState(false);
+  const [menuForm, setMenuForm] = useState<MenuFormState>(emptyMenuForm);
+  const [savingMenu, setSavingMenu] = useState(false);
+
+  // Settings form state
+  const [settingsForm, setSettingsForm] = useState({
+    name: '',
+    latitude: '',
+    longitude: '',
+    allowed_radius_meters: '150',
+    delivery_charge: '0',
+    currency_symbol: '₹',
+    whatsapp_template: '',
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [locating, setLocating] = useState(false);
+
+  // CRM search
+  const [crmSearch, setCrmSearch] = useState('');
+
+  const showToast = (type: 'ok' | 'err', msg: string) => {
+    setFeedback({ type, msg });
+    setTimeout(() => setFeedback(null), 4000);
+  };
+
+  const loadAll = useCallback(async () => {
+    if (!slug) return;
+    setLoading(true);
+    setError(null);
+
+    const { data: rest, error: restErr } = await supabase
+      .from('restaurants')
+      .select('*')
+      .eq('slug', slug)
+      .maybeSingle();
+
+    if (restErr || !rest) {
+      setError(restErr?.message ?? `Restaurant "${slug}" not found.`);
+      setLoading(false);
+      return;
+    }
+
+    const r = rest as Restaurant;
+    setRestaurant(r);
+    setSettingsForm({
+      name: r.name,
+      latitude: r.latitude !== null ? String(r.latitude) : '',
+      longitude: r.longitude !== null ? String(r.longitude) : '',
+      allowed_radius_meters: String(r.allowed_radius_meters ?? 150),
+      delivery_charge: String(r.delivery_charge ?? 0),
+      currency_symbol: r.currency_symbol || '₹',
+      whatsapp_template: r.whatsapp_template || '',
+    });
+
+    const [ordersRes, menuRes] = await Promise.all([
+      supabase
+        .from('orders')
+        .select('*')
+        .eq('restaurant_id', r.id)
+        .order('created_at', { ascending: false })
+        .limit(500),
+      supabase
+        .from('menu_items')
+        .select('*')
+        .eq('restaurant_id', r.id)
+        .order('sort_order', { ascending: true })
+        .order('category', { ascending: true })
+        .order('name', { ascending: true }),
+    ]);
+
+    if (ordersRes.data) setOrders(ordersRes.data as Order[]);
+    if (menuRes.data) setMenuItems(menuRes.data as MenuItem[]);
+
+    setLoading(false);
+  }, [slug]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  // Realtime sync for new orders on Admin Dashboard
+  useEffect(() => {
+    if (!restaurant?.id) return;
+
+    const channel = supabase
+      .channel(`admin-orders:${restaurant.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'orders',
+          filter: `restaurant_id=eq.${restaurant.id}`,
+        },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            setOrders((prev) => {
+              const incoming = payload.new as Order;
+              if (prev.some((o) => o.id === incoming.id)) return prev;
+              return [incoming, ...prev];
+            });
+          } else if (payload.eventType === 'UPDATE') {
+            const updated = payload.new as Order;
+            setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+          } else if (payload.eventType === 'DELETE') {
+            const oldId = (payload.old as { id?: string }).id;
+            setOrders((prev) => prev.filter((o) => o.id !== oldId));
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [restaurant?.id]);
+
+  // Pro entitlement check
+  const proUnlocked = isProActive(restaurant);
+
+  // Ownership check (owner of restaurant OR super admin)
+  const isAuthorized = Boolean(
+    restaurant &&
+      user &&
+      (isSuperAdmin || (restaurant.owner_id && restaurant.owner_id === user.id))
+  );
+
+  // Overview Stats
+  const stats = useMemo(() => {
+    const todaysOrders = orders.filter((o) => isToday(o.created_at));
+    const todaysRevenue = todaysOrders.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+    const totalRevenue = orders.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+    const pendingOrders = orders.filter((o) => o.status !== 'served').length;
+    return {
+      todaysCount: todaysOrders.length,
+      todaysRevenue,
+      totalRevenue,
+      pendingOrders,
+    };
+  }, [orders]);
+
+  // Repeat Customers CRM Aggregation by customer_phone
+  const customers = useMemo<CustomerSummary[]>(() => {
+    const map = new Map<string, CustomerSummary>();
+    for (const o of orders) {
+      const phoneKey = (o.customer_phone || '').replace(/\s+/g, '');
+      if (!phoneKey) continue;
+      const existing = map.get(phoneKey);
+      if (!existing) {
+        map.set(phoneKey, {
+          customer_phone: phoneKey,
+          customer_name: o.customer_name,
+          total_orders: 1,
+          total_spent: Number(o.total_amount || 0),
+          last_order_date: o.created_at,
+        });
+      } else {
+        existing.total_orders += 1;
+        existing.total_spent += Number(o.total_amount || 0);
+        if (new Date(o.created_at) > new Date(existing.last_order_date)) {
+          existing.last_order_date = o.created_at;
+          existing.customer_name = o.customer_name;
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.last_order_date).getTime() - new Date(a.last_order_date).getTime()
+    );
+  }, [orders]);
+
+  const filteredCustomers = useMemo(() => {
+    const q = crmSearch.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter(
+      (c) =>
+        c.customer_name.toLowerCase().includes(q) ||
+        c.customer_phone.toLowerCase().includes(q)
+    );
+  }, [customers, crmSearch]);
+
+  // CSV Exports (Pro gated)
+  const exportOrdersCsv = () => {
+    if (!restaurant || !proUnlocked) return;
+    downloadCsv(
+      `${restaurant.slug}-orders-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        'Order Number',
+        'Date',
+        'Customer Name',
+        'Phone',
+        'Type',
+        'Table',
+        'Address',
+        'Landmark',
+        'Items',
+        'Subtotal',
+        'Delivery Fee',
+        'Total Amount',
+        'Status',
+      ],
+      orders.map((o) => [
+        o.order_number,
+        formatDateTime(o.created_at),
+        o.customer_name,
+        o.customer_phone,
+        o.order_type,
+        o.table_number ?? '',
+        o.delivery_address ?? '',
+        o.landmark ?? '',
+        (o.items ?? []).map((i) => `${i.quantity}x ${i.name}`).join('; '),
+        o.subtotal,
+        o.delivery_fee,
+        o.total_amount,
+        o.status,
+      ])
+    );
+    showToast('ok', `Exported ${orders.length} orders to CSV.`);
+  };
+
+  const exportCustomersCsv = () => {
+    if (!restaurant || !proUnlocked) return;
+    downloadCsv(
+      `${restaurant.slug}-customers-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Name', 'Phone', 'Total Orders', 'Total Spent', 'Last Order Date'],
+      customers.map((c) => [
+        c.customer_name,
+        c.customer_phone,
+        c.total_orders,
+        c.total_spent.toFixed(2),
+        formatDateTime(c.last_order_date),
+      ])
+    );
+    showToast('ok', `Exported ${customers.length} repeat customers to CSV.`);
+  };
+
+  // Menu CRUD handlers
+  const openAddMenu = () => {
+    setMenuForm(emptyMenuForm);
+    setMenuModalOpen(true);
+  };
+
+  const openEditMenu = (item: MenuItem) => {
+    setMenuForm({
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      price: String(item.price),
+      description: item.description,
+      image_url: item.image_url,
+      is_available: item.is_available,
+      is_veg: item.is_veg,
+      add_ons_text: formatAddOns(item.customization_options?.add_ons),
+      removables_text: (item.customization_options?.removable_ingredients ?? []).join(', '),
+      spice_levels_text: (item.customization_options?.spice_levels ?? []).join(', '),
+    });
+    setMenuModalOpen(true);
+  };
+
+  const saveMenuItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restaurant) return;
+    setSavingMenu(true);
+
+    const payload = {
+      restaurant_id: restaurant.id,
+      name: menuForm.name.trim(),
+      category: menuForm.category.trim() || 'Main Course',
+      price: Math.max(0, Number(menuForm.price) || 0),
+      description: menuForm.description.trim(),
+      image_url: menuForm.image_url.trim(),
+      is_available: menuForm.is_available,
+      is_veg: menuForm.is_veg,
+      customization_options: {
+        add_ons: parseAddOns(menuForm.add_ons_text),
+        removable_ingredients: menuForm.removables_text
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        spice_levels: menuForm.spice_levels_text
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      },
+    };
+
+    if (menuForm.id) {
+      const { data, error: err } = await supabase
+        .from('menu_items')
+        .update(payload)
+        .eq('id', menuForm.id)
+        .select('*')
+        .single();
+      if (err) {
+        showToast('err', err.message);
+      } else {
+        setMenuItems((prev) => prev.map((m) => (m.id === menuForm.id ? (data as MenuItem) : m)));
+        setMenuModalOpen(false);
+        showToast('ok', `Updated "${payload.name}".`);
+      }
+    } else {
+      const { data, error: err } = await supabase
+        .from('menu_items')
+        .insert(payload)
+        .select('*')
+        .single();
+      if (err) {
+        showToast('err', err.message);
+      } else {
+        setMenuItems((prev) => [...prev, data as MenuItem]);
+        setMenuModalOpen(false);
+        showToast('ok', `Added "${payload.name}" to menu.`);
+      }
+    }
+    setSavingMenu(false);
+  };
+
+  const toggleStock = async (item: MenuItem) => {
+    const next = !item.is_available;
+    const { data, error: err } = await supabase
+      .from('menu_items')
+      .update({ is_available: next })
+      .eq('id', item.id)
+      .select('*')
+      .single();
+
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setMenuItems((prev) => prev.map((m) => (m.id === item.id ? (data as MenuItem) : m)));
+      showToast('ok', `${item.name} marked ${next ? 'In Stock' : 'Out of Stock'}.`);
+    }
+  };
+
+  const deleteMenuItem = async (item: MenuItem) => {
+    if (!window.confirm(`Delete "${item.name}" from the menu?`)) return;
+    const { error: err } = await supabase.from('menu_items').delete().eq('id', item.id);
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setMenuItems((prev) => prev.filter((m) => m.id !== item.id));
+      showToast('ok', `Deleted "${item.name}".`);
+    }
+  };
+
+  const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    const { error: err } = await supabase
+      .from('orders')
+      .update({ status })
+      .eq('id', orderId);
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
+    }
+  };
+
+  // Settings save handler
+  const saveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restaurant) return;
+    setSavingSettings(true);
+
+    const lat = settingsForm.latitude.trim() === '' ? null : Number(settingsForm.latitude);
+    const lng = settingsForm.longitude.trim() === '' ? null : Number(settingsForm.longitude);
+
+    const { data, error: err } = await supabase
+      .from('restaurants')
+      .update({
+        name: settingsForm.name.trim() || restaurant.name,
+        latitude: lat !== null && Number.isFinite(lat) ? lat : null,
+        longitude: lng !== null && Number.isFinite(lng) ? lng : null,
+        allowed_radius_meters: Math.max(10, Number(settingsForm.allowed_radius_meters) || 150),
+        delivery_charge: Math.max(0, Number(settingsForm.delivery_charge) || 0),
+        currency_symbol: settingsForm.currency_symbol.trim() || '₹',
+        whatsapp_template: settingsForm.whatsapp_template,
+      })
+      .eq('id', restaurant.id)
+      .select('*')
+      .single();
+
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setRestaurant(data as Restaurant);
+      showToast('ok', 'Restaurant settings saved successfully.');
+    }
+    setSavingSettings(false);
+  };
+
+  const captureCurrentCoords = async () => {
+    setLocating(true);
+    try {
+      const pos = await getCurrentPosition();
+      setSettingsForm((prev) => ({
+        ...prev,
+        latitude: pos.latitude.toFixed(6),
+        longitude: pos.longitude.toFixed(6),
+      }));
+      showToast('ok', 'Captured your current GPS coordinates! Click Save Settings to apply.');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Unable to capture GPS.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <Spinner label="Loading restaurant dashboard..." />
+      </div>
+    );
+  }
+
+  if (error || !restaurant) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+        <div className="max-w-md w-full rounded-2xl bg-white p-8 shadow-sm border border-slate-200 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-rose-400" />
+          <h1 className="mt-3 text-lg font-bold text-slate-900">Dashboard Unavailable</h1>
+          <p className="mt-1 text-sm text-slate-500">{error ?? 'Restaurant not found.'}</p>
+          <Link to="/" className="mt-5 inline-block">
+            <Button variant="primary">Back Home</Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthorized) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+        <div className="max-w-md w-full rounded-2xl bg-white p-8 shadow-sm border border-slate-200 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">Not Authorized</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Your account (<span className="font-semibold">{user?.email}</span>) does not own{' '}
+            <span className="font-semibold">{restaurant.name}</span>. Sign in as the restaurant
+            owner or Super Admin.
+          </p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Link to="/">
+              <Button variant="secondary" size="sm">Home</Button>
+            </Link>
+            <Button variant="danger" size="sm" onClick={() => void signOut()}>
+              Sign Out
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const symbol = restaurant.currency_symbol || '₹';
+
+  const navTabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; pro?: boolean }> = [
+    { id: 'overview', label: 'Overview & Orders', icon: LayoutDashboard },
+    { id: 'menu', label: 'Menu CRUD', icon: UtensilsCrossed },
+    { id: 'crm', label: 'Repeat Customers CRM', icon: Users, pro: true },
+    { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-7xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg font-extrabold text-slate-900">{restaurant.name}</h1>
+              {proUnlocked ? (
+                <Badge tone="emerald">
+                  <Sparkles className="h-3 w-3" /> PRO ACTIVE
+                </Badge>
+              ) : (
+                <Badge tone="amber">
+                  <Lock className="h-3 w-3" /> {restaurant.plan_type.toUpperCase()}
+                  {!restaurant.subscription_active ? ' • INACTIVE' : ''}
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Admin Dashboard • Expiry: {formatDateOnly(restaurant.subscription_end_date)}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button variant="secondary" size="sm" onClick={() => setQrOpen(true)}>
+              <QrCode className="h-4 w-4 text-orange-600" /> Table QR
+            </Button>
+            <Link to={`/${restaurant.slug}/menu`} target="_blank">
+              <Button variant="secondary" size="sm">
+                <ExternalLink className="h-4 w-4" /> Menu
+              </Button>
+            </Link>
+            <Link to={`/${restaurant.slug}/kitchen`} target="_blank">
+              <Button variant="dark" size="sm">
+                <ChefHat className="h-4 w-4 text-orange-400" /> Kitchen KDS
+              </Button>
+            </Link>
+            {isSuperAdmin && (
+              <Link to="/super-admin">
+                <Button variant="secondary" size="sm">
+                  <Crown className="h-4 w-4 text-amber-500" /> Super Admin
+                </Button>
+              </Link>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => void signOut()}>
+              <LogOut className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="mx-auto max-w-7xl px-4 flex gap-1 overflow-x-auto no-scrollbar border-t border-slate-100">
+          {navTabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-orange-600 text-orange-600'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {t.label}
+                {t.pro && !proUnlocked && <Lock className="h-3.5 w-3.5 text-amber-600" />}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-4 py-6 space-y-6">
+        {feedback && (
+          <div
+            className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${
+              feedback.type === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+          >
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+            )}
+            {feedback.msg}
+          </div>
+        )}
+
+        {/* ================= OVERVIEW & ORDERS ================= */}
+        {tab === 'overview' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <span>Today's Orders</span>
+                  <ShoppingBag className="h-4 w-4 text-orange-500" />
+                </div>
+                <p className="mt-2 text-3xl font-extrabold text-slate-900">{stats.todaysCount}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Revenue today: {formatCurrency(stats.todaysRevenue, symbol)}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <span>Total Revenue</span>
+                  <TrendingUp className="h-4 w-4 text-emerald-500" />
+                </div>
+                <p className="mt-2 text-3xl font-extrabold text-emerald-600">
+                  {formatCurrency(stats.totalRevenue, symbol)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Across {orders.length} total orders
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <span>Pending Orders</span>
+                  <Clock className="h-4 w-4 text-amber-500" />
+                </div>
+                <p className="mt-2 text-3xl font-extrabold text-amber-600">{stats.pendingOrders}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Received, preparing, or ready
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Recent Orders</h2>
+                  <p className="text-xs text-slate-500">Synced live from Supabase Realtime</p>
+                </div>
+
+                {proUnlocked ? (
+                  <Button variant="secondary" size="sm" onClick={exportOrdersCsv}>
+                    <Download className="h-4 w-4" /> Export Orders CSV
+                  </Button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setTab('crm')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Lock className="h-3.5 w-3.5" /> Export CSV (Pro)
+                  </button>
+                )}
+              </div>
+
+              {orders.length === 0 ? (
+                <div className="p-12 text-center text-sm text-slate-500">
+                  No orders yet. Share your QR menu link to receive your first order!
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Order</th>
+                        <th className="px-4 py-3">Customer</th>
+                        <th className="px-4 py-3">Type</th>
+                        <th className="px-4 py-3">Items</th>
+                        <th className="px-4 py-3">Total</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {orders.map((order) => (
+                        <tr key={order.id} className="hover:bg-slate-50/60">
+                          <td className="px-4 py-3">
+                            <Link
+                              to={`/${restaurant.slug}/track/${order.order_number}`}
+                              target="_blank"
+                              className="font-mono text-xs font-bold text-orange-600 hover:underline"
+                            >
+                              {order.order_number}
+                            </Link>
+                            <p className="text-[11px] text-slate-400">
+                              {formatDateTime(order.created_at)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-slate-900">{order.customer_name}</p>
+                            <p className="text-xs text-slate-500">{order.customer_phone}</p>
+                          </td>
+                          <td className="px-4 py-3">
+                            {order.order_type === 'dine_in' && (
+                              <Badge tone="orange">Dine-in #{order.table_number}</Badge>
+                            )}
+                            {order.order_type === 'takeaway' && <Badge tone="sky">Takeaway</Badge>}
+                            {order.order_type === 'delivery' && (
+                              <div>
+                                <Badge tone="violet">Delivery</Badge>
+                                <p className="mt-0.5 text-[11px] text-slate-500 max-w-[180px] truncate">
+                                  {order.delivery_address}
+                                </p>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-600 max-w-xs">
+                            {(order.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">
+                            {formatCurrency(order.total_amount, symbol)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <select
+                              value={order.status}
+                              onChange={(e) =>
+                                void updateOrderStatus(order.id, e.target.value as OrderStatus)
+                              }
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold capitalize focus:border-orange-500 focus:outline-none"
+                            >
+                              <option value="received">Received</option>
+                              <option value="preparing">Preparing</option>
+                              <option value="ready">Ready</option>
+                              <option value="served">Served</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================= MENU CRUD ================= */}
+        {tab === 'menu' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Menu Management</h2>
+                <p className="text-xs text-slate-500">
+                  Add, edit, delete dishes, and toggle stock live on customer phones.
+                </p>
+              </div>
+              <Button variant="primary" onClick={openAddMenu}>
+                <Plus className="h-4 w-4" /> Add Menu Item
+              </Button>
+            </div>
+
+            {menuItems.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+                <UtensilsCrossed className="mx-auto h-10 w-10 text-slate-300" />
+                <p className="mt-3 font-semibold text-slate-800">No menu items yet</p>
+                <Button variant="primary" size="sm" className="mt-4" onClick={openAddMenu}>
+                  <Plus className="h-4 w-4" /> Add Your First Dish
+                </Button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {menuItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`rounded-2xl border bg-white p-4 shadow-xs flex flex-col justify-between gap-3 ${
+                      item.is_available ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-75'
+                    }`}
+                  >
+                    <div className="flex gap-3">
+                      {item.image_url && (
+                        <img
+                          src={item.image_url}
+                          alt={item.name}
+                          className="h-20 w-20 rounded-xl object-cover shrink-0 bg-slate-100"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`h-2.5 w-2.5 rounded-full ${
+                              item.is_veg ? 'bg-emerald-600' : 'bg-rose-600'
+                            }`}
+                          />
+                          <span className="text-[11px] font-semibold uppercase text-slate-400">
+                            {item.category}
+                          </span>
+                        </div>
+                        <h3 className="mt-0.5 font-bold text-slate-900 truncate">{item.name}</h3>
+                        <p className="text-sm font-extrabold text-orange-600">
+                          {formatCurrency(item.price, symbol)}
+                        </p>
+                        {item.description && (
+                          <p className="mt-1 text-xs text-slate-500 line-clamp-2">
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void toggleStock(item)}
+                        className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                          item.is_available
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                            : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
+                        }`}
+                      >
+                        {item.is_available ? '● In Stock' : '○ Out of Stock'}
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => openEditMenu(item)}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-rose-600 hover:bg-rose-50"
+                          onClick={() => void deleteMenuItem(item)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= PRO REPEAT CUSTOMERS CRM ================= */}
+        {tab === 'crm' && (
+          <div className="space-y-4">
+            {!proUnlocked ? (
+              <ProLockOverlay
+                restaurant={restaurant}
+                featureName="Repeat Customers CRM, WhatsApp Sender & CSV Exports"
+                description="Automatically aggregate every customer by phone number, view total orders & spend, launch pre-filled manual WhatsApp promo messages with one click (zero API cost), and download Orders & Customers CSV reports."
+              />
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Repeat Customers CRM ({customers.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Aggregated automatically by phone number • Manual wa.me click-to-chat (no paid API)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      type="search"
+                      value={crmSearch}
+                      onChange={(e) => setCrmSearch(e.target.value)}
+                      placeholder="Search name or phone..."
+                      className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                    />
+                    <Button variant="secondary" size="sm" onClick={exportCustomersCsv}>
+                      <Download className="h-4 w-4" /> Export Customers CSV
+                    </Button>
+                  </div>
+                </div>
+
+                {filteredCustomers.length === 0 ? (
+                  <div className="p-12 text-center text-sm text-slate-500">
+                    No customer records match yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-3">Customer Name</th>
+                          <th className="px-4 py-3">Phone</th>
+                          <th className="px-4 py-3">Total Orders</th>
+                          <th className="px-4 py-3">Total Spent</th>
+                          <th className="px-4 py-3">Last Order Date</th>
+                          <th className="px-4 py-3 text-right">Manual WhatsApp</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredCustomers.map((cust) => {
+                          const waUrl = buildWhatsAppUrl(
+                            cust.customer_phone,
+                            restaurant.whatsapp_template ||
+                              'Hi {name}, thank you for ordering from {restaurant}!',
+                            {
+                              name: cust.customer_name,
+                              restaurant: restaurant.name,
+                              total: formatCurrency(cust.total_spent, symbol),
+                              orders: cust.total_orders,
+                            }
+                          );
+                          return (
+                            <tr key={cust.customer_phone} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 font-semibold text-slate-900">
+                                {cust.customer_name}
+                                {cust.total_orders >= 3 && (
+                                  <Badge tone="amber" className="ml-2">
+                                    VIP
+                                  </Badge>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                                {cust.customer_phone}
+                              </td>
+                              <td className="px-4 py-3 font-bold text-slate-900">
+                                {cust.total_orders}
+                              </td>
+                              <td className="px-4 py-3 font-bold text-emerald-700">
+                                {formatCurrency(cust.total_spent, symbol)}
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-500">
+                                {formatDateTime(cust.last_order_date)}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors"
+                                >
+                                  <MessageCircle className="h-4 w-4" /> WhatsApp
+                                </a>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= SETTINGS ================= */}
+        {tab === 'settings' && (
+          <form
+            onSubmit={(e) => void saveSettings(e)}
+            className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-6"
+          >
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Restaurant Settings</h2>
+              <p className="text-xs text-slate-500">
+                Configure geofence GPS coordinates, delivery charges, and your WhatsApp promo message.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Restaurant Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingsForm.name}
+                  onChange={(e) => setSettingsForm((s) => ({ ...s, name: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Latitude (Dine-in Geofence)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={settingsForm.latitude}
+                  onChange={(e) => setSettingsForm((s) => ({ ...s, latitude: e.target.value }))}
+                  placeholder="e.g. 12.9716"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Longitude (Dine-in Geofence)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={settingsForm.longitude}
+                  onChange={(e) => setSettingsForm((s) => ({ ...s, longitude: e.target.value }))}
+                  placeholder="e.g. 77.5946"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={locating}
+                  onClick={() => void captureCurrentCoords()}
+                >
+                  <MapPin className="h-4 w-4 text-orange-600" /> Use My Current Restaurant GPS
+                </Button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Allowed Geofence Radius (meters)
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  max={50000}
+                  value={settingsForm.allowed_radius_meters}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, allowed_radius_meters: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Delivery Charge
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={settingsForm.delivery_charge}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, delivery_charge: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Symbol
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={settingsForm.currency_symbol}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, currency_symbol: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-center focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                  />
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Default WhatsApp Promo Template
+                </label>
+                <textarea
+                  rows={3}
+                  value={settingsForm.whatsapp_template}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, whatsapp_template: e.target.value }))
+                  }
+                  placeholder="Hi {name}, thank you for ordering from {restaurant}!"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Dynamic placeholders: <code>{'{name}'}</code>, <code>{'{restaurant}'}</code>,{' '}
+                  <code>{'{orders}'}</code>, <code>{'{total}'}</code>
+                </p>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  <span className="font-bold">Live Preview: </span>
+                  {settingsForm.whatsapp_template
+                    .replace(/\{name\}/gi, 'Priya')
+                    .replace(/\{restaurant\}/gi, settingsForm.name || restaurant.name)
+                    .replace(/\{orders\}/gi, '4')
+                    .replace(/\{total\}/gi, `${settingsForm.currency_symbol}1,480`)}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-slate-100 pt-4">
+              <Button type="submit" variant="primary" size="lg" loading={savingSettings}>
+                Save Settings
+              </Button>
+            </div>
+          </form>
+        )}
+      </main>
+
+      {/* Menu Add/Edit Modal */}
+      <Modal
+        open={menuModalOpen}
+        onClose={() => setMenuModalOpen(false)}
+        title={menuForm.id ? 'Edit Menu Item' : 'Add Menu Item'}
+        maxWidth="max-w-xl"
+      >
+        <form onSubmit={(e) => void saveMenuItem(e)} className="p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Dish Name *</label>
+              <input
+                type="text"
+                required
+                value={menuForm.name}
+                onChange={(e) => setMenuForm((f) => ({ ...f, name: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
+              <input
+                type="text"
+                required
+                value={menuForm.category}
+                onChange={(e) => setMenuForm((f) => ({ ...f, category: e.target.value }))}
+                placeholder="Starters, Main Course, Drinks..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Price ({symbol}) *
+              </label>
+              <input
+                type="number"
+                required
+                min={0}
+                step="0.01"
+                value={menuForm.price}
+                onChange={(e) => setMenuForm((f) => ({ ...f, price: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Image URL</label>
+              <input
+                type="url"
+                value={menuForm.image_url}
+                onChange={(e) => setMenuForm((f) => ({ ...f, image_url: e.target.value }))}
+                placeholder="https://..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+            <textarea
+              rows={2}
+              value={menuForm.description}
+              onChange={(e) => setMenuForm((f) => ({ ...f, description: e.target.value }))}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+            />
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+            <p className="text-xs font-bold text-slate-800">Customization Options (JSONB)</p>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Add-ons (format: Name:Price, comma-separated)
+              </label>
+              <input
+                type="text"
+                value={menuForm.add_ons_text}
+                onChange={(e) => setMenuForm((f) => ({ ...f, add_ons_text: e.target.value }))}
+                placeholder="Extra Cheese:50, Mint Chutney:25"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Removable Ingredients (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={menuForm.removables_text}
+                onChange={(e) => setMenuForm((f) => ({ ...f, removables_text: e.target.value }))}
+                placeholder="Onions, Cilantro, Ice"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Spice Levels (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={menuForm.spice_levels_text}
+                onChange={(e) =>
+                  setMenuForm((f) => ({ ...f, spice_levels_text: e.target.value }))
+                }
+                placeholder="Mild, Medium, Hot, Extra Hot"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={menuForm.is_veg}
+                onChange={(e) => setMenuForm((f) => ({ ...f, is_veg: e.target.checked }))}
+                className="h-4 w-4 rounded accent-emerald-600"
+              />
+              Vegetarian
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={menuForm.is_available}
+                onChange={(e) => setMenuForm((f) => ({ ...f, is_available: e.target.checked }))}
+                className="h-4 w-4 rounded accent-orange-600"
+              />
+              In Stock
+            </label>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <Button variant="secondary" type="button" onClick={() => setMenuModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" loading={savingMenu}>
+              {menuForm.id ? 'Save Changes' : 'Add Dish'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Printable Table QR Modal */}
+      <RestaurantQRModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        slug={restaurant.slug}
+        restaurantName={restaurant.name}
+      />
+    </div>
+  );
+}

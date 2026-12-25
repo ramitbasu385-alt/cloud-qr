@@ -1,0 +1,563 @@
+-- =============================================================================
+-- Cloud QR — Multi-Tenant Restaurant QR Ordering, KDS & CRM Schema
+-- Compatible with Supabase (PostgreSQL 15+)
+-- Strictly NO external automation tools, NO n8n, NO paid WhatsApp APIs.
+-- Run this file once in Supabase Dashboard -> SQL Editor -> New Query.
+-- =============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- -----------------------------------------------------------------------------
+-- 1. Super Admins Table (owner-only access for /super-admin)
+-- -----------------------------------------------------------------------------
+create table if not exists public.super_admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  email text not null unique,
+  created_at timestamptz not null default now()
+);
+
+alter table public.super_admins enable row level security;
+
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.super_admins sa
+    where sa.user_id = auth.uid()
+       or lower(sa.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+$$;
+
+drop policy if exists "Super admins can view themselves" on public.super_admins;
+create policy "Super admins can view themselves"
+  on public.super_admins for select
+  to authenticated
+  using (user_id = auth.uid() or public.is_super_admin());
+
+-- -----------------------------------------------------------------------------
+-- 2. Restaurants Table (Multi-tenant core)
+-- -----------------------------------------------------------------------------
+create table if not exists public.restaurants (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  slug text not null unique check (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'),
+  latitude double precision,
+  longitude double precision,
+  allowed_radius_meters integer not null default 150 check (allowed_radius_meters >= 10 and allowed_radius_meters <= 50000),
+  delivery_charge numeric(10, 2) not null default 0 check (delivery_charge >= 0),
+  currency_symbol text not null default '₹',
+  whatsapp_template text not null default 'Hi {name}, thank you for ordering from {restaurant}! Show this message on your next order for a special treat.',
+  plan_type text not null default 'basic' check (plan_type in ('basic', 'pro')),
+  subscription_active boolean not null default false,
+  subscription_end_date date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_restaurants_slug on public.restaurants(slug);
+create index if not exists idx_restaurants_owner on public.restaurants(owner_id);
+
+-- -----------------------------------------------------------------------------
+-- 3. Menu Items Table
+-- -----------------------------------------------------------------------------
+create table if not exists public.menu_items (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references public.restaurants(id) on delete cascade,
+  name text not null,
+  category text not null default 'Main Course',
+  price numeric(10, 2) not null check (price >= 0),
+  description text not null default '',
+  image_url text not null default '',
+  is_available boolean not null default true,
+  is_veg boolean not null default true,
+  sort_order integer not null default 0,
+  customization_options jsonb not null default '{
+    "add_ons": [],
+    "removable_ingredients": [],
+    "spice_levels": ["Mild", "Medium", "Hot", "Extra Hot"]
+  }'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_menu_items_restaurant on public.menu_items(restaurant_id);
+create index if not exists idx_menu_items_category on public.menu_items(restaurant_id, category);
+
+-- -----------------------------------------------------------------------------
+-- 4. Orders Table
+-- -----------------------------------------------------------------------------
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references public.restaurants(id) on delete cascade,
+  order_number text not null,
+  customer_name text not null,
+  customer_phone text not null,
+  order_type text not null check (order_type in ('dine_in', 'takeaway', 'delivery')),
+  table_number text,
+  delivery_address text,
+  landmark text,
+  customer_lat double precision,
+  customer_lng double precision,
+  items jsonb not null default '[]'::jsonb,
+  subtotal numeric(10, 2) not null check (subtotal >= 0),
+  delivery_fee numeric(10, 2) not null default 0 check (delivery_fee >= 0),
+  total_amount numeric(10, 2) not null check (total_amount >= 0),
+  notes text,
+  status text not null default 'received' check (status in ('received', 'preparing', 'ready', 'served')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (restaurant_id, order_number)
+);
+
+create index if not exists idx_orders_restaurant_created on public.orders(restaurant_id, created_at desc);
+create index if not exists idx_orders_restaurant_status on public.orders(restaurant_id, status);
+create index if not exists idx_orders_restaurant_phone on public.orders(restaurant_id, customer_phone);
+
+-- Needed so Supabase Realtime UPDATE events carry full row payloads
+alter table public.orders replica identity full;
+
+-- -----------------------------------------------------------------------------
+-- 5. Helper Functions & Integrity Triggers
+-- -----------------------------------------------------------------------------
+create or replace function public.handle_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_restaurants_updated_at on public.restaurants;
+create trigger trg_restaurants_updated_at
+  before update on public.restaurants
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_orders_updated_at on public.orders;
+create trigger trg_orders_updated_at
+  before update on public.orders
+  for each row execute function public.handle_updated_at();
+
+-- Haversine distance in meters between two lat/lng coordinates
+create or replace function public.haversine_meters(
+  lat1 double precision,
+  lon1 double precision,
+  lat2 double precision,
+  lon2 double precision
+)
+returns double precision
+language plpgsql
+immutable
+as $$
+declare
+  r constant double precision := 6371000.0;
+  dlat double precision := radians(lat2 - lat1);
+  dlon double precision := radians(lon2 - lon1);
+  a double precision;
+  c double precision;
+begin
+  a := sin(dlat / 2.0) * sin(dlat / 2.0)
+     + cos(radians(lat1)) * cos(radians(lat2))
+     * sin(dlon / 2.0) * sin(dlon / 2.0);
+  c := 2.0 * atan2(sqrt(a), sqrt(greatest(0.0, 1.0 - a)));
+  return r * c;
+end;
+$$;
+
+-- Prevent self-upgrading plan/subscription on restaurant INSERT
+create or replace function public.protect_restaurant_insert()
+returns trigger
+language plpgsql
+as $$
+begin
+  if not public.is_super_admin()
+     and coalesce(auth.role(), '') <> 'service_role'
+     and current_user not in ('postgres', 'supabase_admin') then
+    new.plan_type := 'basic';
+    new.subscription_active := false;
+    new.subscription_end_date := null;
+    new.owner_id := auth.uid();
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_restaurant_insert on public.restaurants;
+create trigger trg_protect_restaurant_insert
+  before insert on public.restaurants
+  for each row execute function public.protect_restaurant_insert();
+
+-- Prevent restaurant owners from tampering with subscription fields on UPDATE
+create or replace function public.protect_restaurant_subscription()
+returns trigger
+language plpgsql
+as $$
+begin
+  if not public.is_super_admin()
+     and coalesce(auth.role(), '') <> 'service_role'
+     and current_user not in ('postgres', 'supabase_admin') then
+    new.plan_type := old.plan_type;
+    new.subscription_active := old.subscription_active;
+    new.subscription_end_date := old.subscription_end_date;
+    new.owner_id := old.owner_id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_restaurant_subscription on public.restaurants;
+create trigger trg_protect_restaurant_subscription
+  before update on public.restaurants
+  for each row execute function public.protect_restaurant_subscription();
+
+-- Server-side order validation (delivery fee, total, dine-in geofence, initial status)
+create or replace function public.enforce_order_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_restaurant public.restaurants%rowtype;
+  v_distance double precision;
+  v_suffix text;
+begin
+  select * into v_restaurant
+  from public.restaurants
+  where id = new.restaurant_id;
+
+  if not found then
+    raise exception 'Restaurant not found';
+  end if;
+
+  -- Generate short unique order number if omitted
+  if new.order_number is null or btrim(new.order_number) = '' then
+    v_suffix := upper(substr(encode(gen_random_bytes(3), 'hex'), 1, 5));
+    new.order_number := 'CQ-' || to_char(now(), 'MMDD') || '-' || v_suffix;
+  end if;
+
+  -- Always start new orders at 'received'
+  new.status := 'received';
+
+  -- Enforce conditional checkout rules server-side
+  if new.order_type = 'delivery' then
+    if coalesce(btrim(new.delivery_address), '') = '' or coalesce(btrim(new.landmark), '') = '' then
+      raise exception 'Delivery address and landmark are required for delivery orders';
+    end if;
+    new.delivery_fee := coalesce(v_restaurant.delivery_charge, 0);
+    new.table_number := null;
+  elsif new.order_type = 'takeaway' then
+    new.delivery_fee := 0;
+    new.table_number := null;
+    new.delivery_address := null;
+    new.landmark := null;
+  elsif new.order_type = 'dine_in' then
+    new.delivery_fee := 0;
+    new.delivery_address := null;
+    new.landmark := null;
+    if v_restaurant.latitude is not null and v_restaurant.longitude is not null then
+      if new.customer_lat is null or new.customer_lng is null then
+        raise exception 'Location verification is required for dine-in orders';
+      end if;
+      v_distance := public.haversine_meters(
+        v_restaurant.latitude,
+        v_restaurant.longitude,
+        new.customer_lat,
+        new.customer_lng
+      );
+      if v_distance > v_restaurant.allowed_radius_meters then
+        raise exception 'Outside allowed dine-in radius (%m away, max %m)',
+          round(v_distance), v_restaurant.allowed_radius_meters;
+      end if;
+    end if;
+  end if;
+
+  -- Normalize phone whitespace
+  new.customer_phone := regexp_replace(btrim(new.customer_phone), '\s+', '', 'g');
+  new.total_amount := round(new.subtotal + new.delivery_fee, 2);
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_order_integrity on public.orders;
+create trigger trg_enforce_order_integrity
+  before insert on public.orders
+  for each row execute function public.enforce_order_integrity();
+
+-- Ensure KDS (unauthenticated kitchen screen) can ONLY update status & updated_at
+create or replace function public.protect_order_update()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_is_owner boolean;
+begin
+  select exists (
+    select 1 from public.restaurants r
+    where r.id = old.restaurant_id and r.owner_id = auth.uid()
+  ) into v_is_owner;
+
+  if not v_is_owner
+     and not public.is_super_admin()
+     and coalesce(auth.role(), '') <> 'service_role'
+     and current_user not in ('postgres', 'supabase_admin') then
+    new.restaurant_id := old.restaurant_id;
+    new.order_number := old.order_number;
+    new.customer_name := old.customer_name;
+    new.customer_phone := old.customer_phone;
+    new.order_type := old.order_type;
+    new.table_number := old.table_number;
+    new.delivery_address := old.delivery_address;
+    new.landmark := old.landmark;
+    new.customer_lat := old.customer_lat;
+    new.customer_lng := old.customer_lng;
+    new.items := old.items;
+    new.subtotal := old.subtotal;
+    new.delivery_fee := old.delivery_fee;
+    new.total_amount := old.total_amount;
+    new.notes := old.notes;
+    new.created_at := old.created_at;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_order_update on public.orders;
+create trigger trg_protect_order_update
+  before update on public.orders
+  for each row execute function public.protect_order_update();
+
+-- Check whether a restaurant currently has an active Pro subscription
+create or replace function public.is_restaurant_pro_active(p_restaurant_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.restaurants r
+    where r.id = p_restaurant_id
+      and r.plan_type = 'pro'
+      and r.subscription_active = true
+      and (r.subscription_end_date is null or r.subscription_end_date >= current_date)
+  );
+$$;
+
+-- Super Admin RPC: Extend subscription by N days (default 30) and activate
+create or replace function public.extend_restaurant_subscription(
+  p_restaurant_id uuid,
+  p_days integer default 30
+)
+returns public.restaurants
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_updated public.restaurants%rowtype;
+begin
+  if not public.is_super_admin() then
+    raise exception 'Access denied: super admin privileges required';
+  end if;
+
+  if p_days <= 0 or p_days > 3650 then
+    raise exception 'Invalid extension days';
+  end if;
+
+  update public.restaurants
+  set subscription_end_date = greatest(coalesce(subscription_end_date, current_date), current_date) + p_days,
+      subscription_active = true
+  where id = p_restaurant_id
+  returning * into v_updated;
+
+  if not found then
+    raise exception 'Restaurant not found';
+  end if;
+
+  return v_updated;
+end;
+$$;
+
+-- Pro CRM RPC: Aggregate repeat customers by customer_phone
+create or replace function public.get_restaurant_customers(p_restaurant_id uuid)
+returns table (
+  customer_phone text,
+  customer_name text,
+  total_orders bigint,
+  total_spent numeric,
+  last_order_date timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_is_owner boolean;
+begin
+  select exists (
+    select 1 from public.restaurants r
+    where r.id = p_restaurant_id and r.owner_id = auth.uid()
+  ) into v_is_owner;
+
+  if not v_is_owner and not public.is_super_admin() then
+    raise exception 'Access denied';
+  end if;
+
+  if not public.is_restaurant_pro_active(p_restaurant_id) and not public.is_super_admin() then
+    raise exception 'Pro subscription required to access CRM';
+  end if;
+
+  return query
+  select
+    o.customer_phone,
+    (array_agg(o.customer_name order by o.created_at desc))[1] as customer_name,
+    count(*)::bigint as total_orders,
+    round(coalesce(sum(o.total_amount), 0), 2) as total_spent,
+    max(o.created_at) as last_order_date
+  from public.orders o
+  where o.restaurant_id = p_restaurant_id
+  group by o.customer_phone
+  order by max(o.created_at) desc;
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- 6. Row Level Security (RLS) Policies
+-- -----------------------------------------------------------------------------
+alter table public.restaurants enable row level security;
+alter table public.menu_items enable row level security;
+alter table public.orders enable row level security;
+
+-- RESTAURANTS
+drop policy if exists "Public can view restaurants" on public.restaurants;
+create policy "Public can view restaurants"
+  on public.restaurants for select
+  using (true);
+
+drop policy if exists "Authenticated users can create their own restaurant" on public.restaurants;
+create policy "Authenticated users can create their own restaurant"
+  on public.restaurants for insert
+  to authenticated
+  with check (owner_id = auth.uid() or public.is_super_admin());
+
+drop policy if exists "Owners and super admins can update restaurants" on public.restaurants;
+create policy "Owners and super admins can update restaurants"
+  on public.restaurants for update
+  to authenticated
+  using (owner_id = auth.uid() or public.is_super_admin())
+  with check (owner_id = auth.uid() or public.is_super_admin());
+
+drop policy if exists "Super admins can delete restaurants" on public.restaurants;
+create policy "Super admins can delete restaurants"
+  on public.restaurants for delete
+  to authenticated
+  using (public.is_super_admin());
+
+-- MENU ITEMS
+drop policy if exists "Public can view menu items" on public.menu_items;
+create policy "Public can view menu items"
+  on public.menu_items for select
+  using (true);
+
+drop policy if exists "Owners and super admins can insert menu items" on public.menu_items;
+create policy "Owners and super admins can insert menu items"
+  on public.menu_items for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
+
+drop policy if exists "Owners and super admins can update menu items" on public.menu_items;
+create policy "Owners and super admins can update menu items"
+  on public.menu_items for update
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  )
+  with check (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
+
+drop policy if exists "Owners and super admins can delete menu items" on public.menu_items;
+create policy "Owners and super admins can delete menu items"
+  on public.menu_items for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
+
+-- ORDERS
+-- Note: Public SELECT & status-only UPDATE support unauthenticated KDS tablet views
+-- (/:slug/kitchen) and live customer tracking (/:slug/track/:orderNumber).
+-- The `protect_order_update` trigger blocks anonymous users from editing anything
+-- other than `status` and `updated_at`.
+-- For strict PII hardening in high-security deployments, see README.md.
+drop policy if exists "Public can place orders" on public.orders;
+create policy "Public can place orders"
+  on public.orders for insert
+  with check (true);
+
+drop policy if exists "Public can view orders for tracker and KDS" on public.orders;
+create policy "Public can view orders for tracker and KDS"
+  on public.orders for select
+  using (true);
+
+drop policy if exists "Kitchen, owners, and super admins can update orders" on public.orders;
+create policy "Kitchen, owners, and super admins can update orders"
+  on public.orders for update
+  using (true)
+  with check (status in ('received', 'preparing', 'ready', 'served'));
+
+drop policy if exists "Owners and super admins can delete orders" on public.orders;
+create policy "Owners and super admins can delete orders"
+  on public.orders for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
+
+-- -----------------------------------------------------------------------------
+-- 7. Supabase Realtime Publication
+-- -----------------------------------------------------------------------------
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'orders'
+  ) then
+    alter publication supabase_realtime add table public.orders;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'menu_items'
+  ) then
+    alter publication supabase_realtime add table public.menu_items;
+  end if;
+end $$;
