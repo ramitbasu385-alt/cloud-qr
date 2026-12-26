@@ -5,8 +5,8 @@
  */
 export const SAAS_CONFIG = {
   brandName: 'Cloud QR',
-  basicPrice: (import.meta.env.VITE_BASIC_PRICE as string | undefined) || '₹499',
-  proPrice: (import.meta.env.VITE_PRO_PRICE as string | undefined) || '₹999',
+  basicPrice: (import.meta.env.VITE_BASIC_PRICE as string | undefined) || '₹599',
+  proPrice: (import.meta.env.VITE_PRO_PRICE as string | undefined) || '₹1,000',
   billingPeriod: '/month',
   /** Optional WhatsApp number (digits only, with country code, e.g. 919876543210). */
   salesWhatsApp: ((import.meta.env.VITE_SALES_WHATSAPP as string | undefined) || '').replace(
