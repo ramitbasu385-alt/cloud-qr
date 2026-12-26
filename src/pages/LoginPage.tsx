@@ -370,11 +370,14 @@ export function LoginPage() {
                 {mode === 'signin' ? 'Sign In' : 'Create Account & Restaurant'}
               </Button>
 
-              <p className="text-center text-xs text-slate-400">
+              <div className="flex items-center justify-between text-xs text-slate-400">
                 <Link to="/" className="hover:text-orange-600">
                   ← Back to Cloud QR Home
                 </Link>
-              </p>
+                <Link to="/super-admin" className="hover:text-amber-600 font-medium">
+                  Super Admin
+                </Link>
+              </div>
             </form>
           )}
         </div>
