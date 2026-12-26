@@ -53,6 +53,8 @@ create table if not exists public.restaurants (
   delivery_charge numeric(10, 2) not null default 0 check (delivery_charge >= 0),
   currency_symbol text not null default '₹',
   whatsapp_template text not null default 'Hi {name}, thank you for ordering from {restaurant}! Show this message on your next order for a special treat.',
+  order_whatsapp_number text not null default '',
+  order_mode text not null default 'both' check (order_mode in ('kds', 'whatsapp', 'both')),
   plan_type text not null default 'basic' check (plan_type in ('basic', 'pro')),
   subscription_active boolean not null default false,
   subscription_end_date date,

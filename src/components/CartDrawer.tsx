@@ -13,6 +13,7 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  MessageCircle,
 } from 'lucide-react';
 import type { OrderItem, OrderType, Restaurant } from '../types/database';
 import { Modal } from './ui/Modal';
@@ -20,6 +21,7 @@ import { Button } from './ui/Button';
 import { useCart } from '../contexts/CartContext';
 import { supabase } from '../lib/supabase';
 import { formatCurrency, generateOrderNumber } from '../lib/format';
+import { buildOrderWhatsAppUrl } from '../lib/whatsapp';
 import {
   formatDistance,
   getCurrentPosition,
@@ -54,7 +56,15 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
   const [distanceM, setDistanceM] = useState<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
+  const [submitChannel, setSubmitChannel] = useState<'kds' | 'whatsapp'>('kds');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const hasWhatsAppOrder = Boolean(
+    restaurant.order_whatsapp_number && restaurant.order_whatsapp_number.replace(/\D/g, '').length >= 8
+  );
+  const orderMode = restaurant.order_mode || 'both';
+  const showKdsButton = orderMode === 'kds' || orderMode === 'both' || !hasWhatsAppOrder;
+  const showWhatsAppButton = hasWhatsAppOrder && (orderMode === 'whatsapp' || orderMode === 'both');
 
   useEffect(() => {
     if (initialTable) {
@@ -117,8 +127,7 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
     }
   };
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOrder = async (channel: 'kds' | 'whatsapp') => {
     setFormError(null);
 
     if (items.length === 0) {
@@ -159,6 +168,7 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
       }
     }
 
+    setSubmitChannel(channel);
     setSubmitting(true);
     try {
       const orderNumber = generateOrderNumber();
@@ -174,31 +184,53 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
         customization: item.customization,
       }));
 
-      const { error } = await supabase
-        .from('orders')
-        .insert({
-          restaurant_id: restaurant.id,
-          order_number: orderNumber,
-          customer_name: customerName.trim(),
-          customer_phone: customerPhone.trim(),
-          order_type: orderType,
-          table_number: orderType === 'dine_in' ? tableNumber.trim() : null,
-          delivery_address: orderType === 'delivery' ? deliveryAddress.trim() : null,
-          landmark: orderType === 'delivery' ? landmark.trim() : null,
-          customer_lat: orderType === 'dine_in' ? coords?.latitude ?? null : null,
-          customer_lng: orderType === 'dine_in' ? coords?.longitude ?? null : null,
-          items: orderItems,
-          subtotal,
-          delivery_fee: deliveryFee,
-          total_amount: grandTotal,
-          notes: orderNotes.trim() || null,
-          status: 'received',
-        });
+      // Always save order in Supabase first (so KDS, Admin & CRM never miss an order)
+      const { error } = await supabase.from('orders').insert({
+        restaurant_id: restaurant.id,
+        order_number: orderNumber,
+        customer_name: customerName.trim(),
+        customer_phone: customerPhone.trim(),
+        order_type: orderType,
+        table_number: orderType === 'dine_in' ? tableNumber.trim() : null,
+        delivery_address: orderType === 'delivery' ? deliveryAddress.trim() : null,
+        landmark: orderType === 'delivery' ? landmark.trim() : null,
+        customer_lat: orderType === 'dine_in' ? coords?.latitude ?? null : null,
+        customer_lng: orderType === 'dine_in' ? coords?.longitude ?? null : null,
+        items: orderItems,
+        subtotal,
+        delivery_fee: deliveryFee,
+        total_amount: grandTotal,
+        notes: orderNotes.trim() || null,
+        status: 'received',
+      });
 
       if (error) {
         setFormError(error.message);
         setSubmitting(false);
         return;
+      }
+
+      const trackerUrl = `${window.location.origin}/${restaurant.slug}/track/${orderNumber}`;
+
+      if (channel === 'whatsapp' && hasWhatsAppOrder) {
+        const waUrl = buildOrderWhatsAppUrl(restaurant.order_whatsapp_number, {
+          restaurantName: restaurant.name,
+          orderNumber,
+          orderType,
+          tableNumber: orderType === 'dine_in' ? tableNumber.trim() : null,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          deliveryAddress: orderType === 'delivery' ? deliveryAddress.trim() : null,
+          landmark: orderType === 'delivery' ? landmark.trim() : null,
+          notes: orderNotes.trim() || null,
+          items: orderItems,
+          subtotal,
+          deliveryFee,
+          totalAmount: grandTotal,
+          currencySymbol: symbol,
+          trackerUrl,
+        });
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
       }
 
       clearCart();
@@ -209,6 +241,11 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handlePlaceOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitOrder(orderMode === 'whatsapp' && hasWhatsAppOrder ? 'whatsapp' : 'kds');
   };
 
   const tabs: Array<{ id: OrderType; label: string; icon: typeof UtensilsCrossed }> = [
@@ -530,16 +567,47 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
               </div>
             </div>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              loading={submitting}
-              disabled={orderType === 'dine_in' && hasGeofence && geoState !== 'verified'}
-              className="w-full"
-            >
-              Place Order • {formatCurrency(grandTotal, symbol)}
-            </Button>
+            <div className="space-y-2">
+              {showKdsButton && (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={submitting && submitChannel === 'kds'}
+                  disabled={
+                    submitting || (orderType === 'dine_in' && hasGeofence && geoState !== 'verified')
+                  }
+                  className="w-full"
+                >
+                  Place Order • {formatCurrency(grandTotal, symbol)}
+                </Button>
+              )}
+
+              {showWhatsAppButton && (
+                <Button
+                  type="button"
+                  variant="success"
+                  size="lg"
+                  loading={submitting && submitChannel === 'whatsapp'}
+                  disabled={
+                    submitting || (orderType === 'dine_in' && hasGeofence && geoState !== 'verified')
+                  }
+                  onClick={() => void submitOrder('whatsapp')}
+                  className="w-full"
+                >
+                  <MessageCircle className="h-5 w-5" />
+                  {showKdsButton
+                    ? `Order & Send on WhatsApp • ${formatCurrency(grandTotal, symbol)}`
+                    : `Place Order on WhatsApp • ${formatCurrency(grandTotal, symbol)}`}
+                </Button>
+              )}
+
+              {showWhatsAppButton && (
+                <p className="text-center text-[11px] text-slate-500">
+                  Order is saved in the restaurant system and opens WhatsApp ready to send.
+                </p>
+              )}
+            </div>
           </div>
         </form>
       )}

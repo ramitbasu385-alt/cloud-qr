@@ -159,6 +159,8 @@ export function AdminPage() {
     delivery_charge: '0',
     currency_symbol: '₹',
     whatsapp_template: '',
+    order_whatsapp_number: '',
+    order_mode: 'both' as 'kds' | 'whatsapp' | 'both',
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -198,6 +200,8 @@ export function AdminPage() {
       delivery_charge: String(r.delivery_charge ?? 0),
       currency_symbol: r.currency_symbol || '₹',
       whatsapp_template: r.whatsapp_template || '',
+      order_whatsapp_number: r.order_whatsapp_number || '',
+      order_mode: r.order_mode || 'both',
     });
 
     const [ordersRes, menuRes] = await Promise.all([
@@ -522,6 +526,8 @@ export function AdminPage() {
         delivery_charge: Math.max(0, Number(settingsForm.delivery_charge) || 0),
         currency_symbol: settingsForm.currency_symbol.trim() || '₹',
         whatsapp_template: settingsForm.whatsapp_template,
+        order_whatsapp_number: settingsForm.order_whatsapp_number.replace(/\D/g, ''),
+        order_mode: settingsForm.order_mode,
       })
       .eq('id', restaurant.id)
       .select('*')
@@ -1313,6 +1319,54 @@ export function AdminPage() {
                     }
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-center focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
                   />
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <MessageCircle className="h-4 w-4 text-emerald-600" />
+                  <p className="text-xs font-bold text-emerald-950">
+                    Direct WhatsApp Ordering (Zero Paid API)
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Order Receiving WhatsApp Number
+                    </label>
+                    <input
+                      type="tel"
+                      value={settingsForm.order_whatsapp_number}
+                      onChange={(e) =>
+                        setSettingsForm((s) => ({ ...s, order_whatsapp_number: e.target.value }))
+                      }
+                      placeholder="e.g. 919876543210"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Include country code (e.g. <code>91</code> for India). Leave blank to disable WhatsApp orders.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Checkout Order Mode
+                    </label>
+                    <select
+                      value={settingsForm.order_mode}
+                      onChange={(e) =>
+                        setSettingsForm((s) => ({
+                          ...s,
+                          order_mode: e.target.value as 'kds' | 'whatsapp' | 'both',
+                        }))
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+                    >
+                      <option value="both">Both (KDS Tracker + WhatsApp Button)</option>
+                      <option value="kds">Live KDS / Tracker Only</option>
+                      <option value="whatsapp">WhatsApp Order Only (also saves in KDS)</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 

@@ -11,10 +11,12 @@ import {
   ShoppingBag,
   Bike,
   Receipt,
+  MessageCircle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { OrderItem, OrderStatus, OrderType, Restaurant } from '../types/database';
 import { formatCurrency, formatDateTime } from '../lib/format';
+import { buildOrderWhatsAppUrl } from '../lib/whatsapp';
 import { Spinner } from '../components/ui/Spinner';
 import { Badge } from '../components/ui/Badge';
 
@@ -372,6 +374,33 @@ export function TrackOrderPage() {
               <span>{formatCurrency(order.total_amount, symbol)}</span>
             </div>
           </div>
+
+          {restaurant.order_whatsapp_number &&
+            restaurant.order_whatsapp_number.replace(/\D/g, '').length >= 8 && (
+              <a
+                href={buildOrderWhatsAppUrl(restaurant.order_whatsapp_number, {
+                  restaurantName: restaurant.name,
+                  orderNumber: order.order_number,
+                  orderType: order.order_type,
+                  tableNumber: order.table_number,
+                  customerName: order.customer_name,
+                  deliveryAddress: order.delivery_address,
+                  landmark: order.landmark,
+                  notes: order.notes,
+                  items: order.items ?? [],
+                  subtotal: Number(order.subtotal),
+                  deliveryFee: Number(order.delivery_fee),
+                  totalAmount: Number(order.total_amount),
+                  currencySymbol: symbol,
+                  trackerUrl: window.location.href,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors"
+              >
+                <MessageCircle className="h-4 w-4" /> Send Order on WhatsApp
+              </a>
+            )}
         </div>
       </div>
     </div>

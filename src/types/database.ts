@@ -1,4 +1,5 @@
 export type PlanType = 'basic' | 'pro';
+export type OrderMode = 'kds' | 'whatsapp' | 'both';
 export type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 export type OrderStatus = 'received' | 'preparing' | 'ready' | 'served';
 
@@ -13,6 +14,8 @@ export interface Restaurant {
   delivery_charge: number;
   currency_symbol: string;
   whatsapp_template: string;
+  order_whatsapp_number: string;
+  order_mode: OrderMode;
   plan_type: PlanType;
   subscription_active: boolean;
   subscription_end_date: string | null;
