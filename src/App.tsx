@@ -9,6 +9,7 @@ import { MenuPage } from './pages/MenuPage';
 import { TrackOrderPage } from './pages/TrackOrderPage';
 import { KitchenPage } from './pages/KitchenPage';
 import { AdminPage } from './pages/AdminPage';
+import { BillingPage } from './pages/BillingPage';
 import { SuperAdminPage } from './pages/SuperAdminPage';
 
 export function App() {
@@ -47,6 +48,14 @@ export function App() {
               element={
                 <ProtectedRoute>
                   <AdminPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/:slug/billing"
+              element={
+                <ProtectedRoute>
+                  <BillingPage />
                 </ProtectedRoute>
               }
             />

@@ -14,7 +14,7 @@ import {
 import { supabase } from '../lib/supabase';
 import type { MenuItem, Restaurant } from '../types/database';
 import { useCart } from '../contexts/CartContext';
-import { formatCurrency } from '../lib/format';
+import { formatCurrency, isSubscriptionExpired } from '../lib/format';
 import { DishModal } from '../components/DishModal';
 import { CartDrawer } from '../components/CartDrawer';
 import { Spinner } from '../components/ui/Spinner';
@@ -172,6 +172,36 @@ export function MenuPage() {
           >
             Back to Cloud QR
           </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // Enforce active paid subscription before allowing public ordering
+  if (!restaurant.subscription_active || isSubscriptionExpired(restaurant.subscription_end_date)) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl bg-white p-8 shadow-sm border border-amber-200 text-center">
+          <Store className="mx-auto h-12 w-12 text-amber-500" />
+          <h1 className="mt-4 text-xl font-bold text-slate-900">{restaurant.name}</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Online ordering is temporarily paused for this restaurant. If you are the owner, please
+            activate your subscription from your Admin Dashboard.
+          </p>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <Link
+              to={`/${restaurant.slug}/billing`}
+              className="inline-flex items-center justify-center rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
+            >
+              Owner: Activate Plan
+            </Link>
+            <Link
+              to="/"
+              className="inline-flex items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Home
+            </Link>
+          </div>
         </div>
       </div>
     );

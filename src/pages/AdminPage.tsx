@@ -24,6 +24,7 @@ import {
   ShoppingBag,
   ShieldAlert,
   Crown,
+  CreditCard,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,6 +41,7 @@ import {
   formatDateOnly,
   formatDateTime,
   isProActive,
+  isSubscriptionExpired,
   isToday,
 } from '../lib/format';
 import { downloadCsv } from '../lib/csv';
@@ -601,6 +603,8 @@ export function AdminPage() {
   }
 
   const symbol = restaurant.currency_symbol || '₹';
+  const subscriptionActiveNow =
+    restaurant.subscription_active && !isSubscriptionExpired(restaurant.subscription_end_date);
 
   const navTabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; pro?: boolean }> = [
     { id: 'overview', label: 'Overview & Orders', icon: LayoutDashboard },
@@ -634,6 +638,11 @@ export function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <Link to={`/${restaurant.slug}/billing`}>
+              <Button variant={subscriptionActiveNow ? 'secondary' : 'primary'} size="sm">
+                <CreditCard className="h-4 w-4" /> {subscriptionActiveNow ? 'Billing' : 'Pay & Activate'}
+              </Button>
+            </Link>
             <Button variant="secondary" size="sm" onClick={openQrModal}>
               <QrCode className="h-4 w-4 text-orange-600" /> Table QR
             </Button>
@@ -686,6 +695,29 @@ export function AdminPage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 space-y-6">
+        {!subscriptionActiveNow && (
+          <div className="rounded-2xl border-2 border-orange-300 bg-gradient-to-r from-orange-50 via-amber-50 to-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white">
+                <CreditCard className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                  Subscription Required to Accept Live Orders
+                </h2>
+                <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
+                  Choose <strong>Basic (₹599/mo)</strong> or <strong>Pro (₹1,000/mo)</strong>, pay via UPI QR, and submit your UTR. Once approved by the owner, your QR menu goes live instantly!
+                </p>
+              </div>
+            </div>
+            <Link to={`/${restaurant.slug}/billing`} className="shrink-0">
+              <Button variant="primary" size="md">
+                Pay &amp; Activate Now →
+              </Button>
+            </Link>
+          </div>
+        )}
+
         {feedback && (
           <div
             className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${

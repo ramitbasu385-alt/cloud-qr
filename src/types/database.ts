@@ -106,3 +106,32 @@ export interface CartItem {
   is_veg?: boolean;
   customization: OrderItemCustomization;
 }
+
+export type PaymentRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PlatformSettings {
+  id: number;
+  upi_id: string;
+  payee_name: string;
+  basic_price: number;
+  pro_price: number;
+  qr_image_url: string;
+  updated_at: string;
+}
+
+export interface PaymentRequest {
+  id: string;
+  restaurant_id: string;
+  owner_id: string | null;
+  plan_type: PlanType;
+  amount: number;
+  utr_number: string;
+  status: PaymentRequestStatus;
+  admin_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  restaurants?: {
+    name: string;
+    slug: string;
+  } | null;
+}

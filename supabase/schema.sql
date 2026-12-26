@@ -628,3 +628,189 @@ begin
     alter publication supabase_realtime add table public.menu_items;
   end if;
 end $$;
+
+-- -----------------------------------------------------------------------------
+-- 8. SaaS Manual UPI Payment Settings & Approval Queue
+-- -----------------------------------------------------------------------------
+create table if not exists public.platform_settings (
+  id integer primary key default 1 check (id = 1),
+  upi_id text not null default '',
+  payee_name text not null default 'Cloud QR',
+  basic_price numeric(10, 2) not null default 599 check (basic_price >= 0),
+  pro_price numeric(10, 2) not null default 1000 check (pro_price >= 0),
+  qr_image_url text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+insert into public.platform_settings (id, upi_id, payee_name, basic_price, pro_price)
+values (1, '', 'Cloud QR', 599, 1000)
+on conflict (id) do nothing;
+
+alter table public.platform_settings enable row level security;
+
+drop policy if exists "Anyone can read platform payment settings" on public.platform_settings;
+create policy "Anyone can read platform payment settings"
+  on public.platform_settings for select
+  using (true);
+
+drop policy if exists "Only super admins can update platform settings" on public.platform_settings;
+create policy "Only super admins can update platform settings"
+  on public.platform_settings for update
+  to authenticated
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+drop policy if exists "Only super admins can insert platform settings" on public.platform_settings;
+create policy "Only super admins can insert platform settings"
+  on public.platform_settings for insert
+  to authenticated
+  with check (public.is_super_admin());
+
+create table if not exists public.payment_requests (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references public.restaurants(id) on delete cascade,
+  owner_id uuid references auth.users(id) on delete set null,
+  plan_type text not null check (plan_type in ('basic', 'pro')),
+  amount numeric(10, 2) not null check (amount >= 0),
+  utr_number text not null check (char_length(btrim(utr_number)) >= 4),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  admin_note text,
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz
+);
+
+create index if not exists idx_payment_requests_status on public.payment_requests(status, created_at desc);
+create index if not exists idx_payment_requests_restaurant on public.payment_requests(restaurant_id, created_at desc);
+
+create or replace function public.enforce_payment_request_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_settings public.platform_settings%rowtype;
+begin
+  select * into v_settings from public.platform_settings where id = 1;
+  if new.plan_type = 'pro' then
+    new.amount := coalesce(v_settings.pro_price, 1000);
+  else
+    new.amount := coalesce(v_settings.basic_price, 599);
+  end if;
+
+  new.utr_number := btrim(new.utr_number);
+  new.status := 'pending';
+  new.reviewed_at := null;
+  new.owner_id := auth.uid();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_payment_request_insert on public.payment_requests;
+create trigger trg_enforce_payment_request_insert
+  before insert on public.payment_requests
+  for each row execute function public.enforce_payment_request_insert();
+
+alter table public.payment_requests enable row level security;
+
+drop policy if exists "Owners and super admins can view payment requests" on public.payment_requests;
+create policy "Owners and super admins can view payment requests"
+  on public.payment_requests for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
+
+drop policy if exists "Owners can submit payment requests for their restaurant" on public.payment_requests;
+create policy "Owners can submit payment requests for their restaurant"
+  on public.payment_requests for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.restaurants r
+      where r.id = restaurant_id and r.owner_id = auth.uid()
+    ) or public.is_super_admin()
+  );
+
+drop policy if exists "Only super admins can update payment requests" on public.payment_requests;
+create policy "Only super admins can update payment requests"
+  on public.payment_requests for update
+  to authenticated
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+create or replace function public.approve_payment_request(p_request_id uuid)
+returns public.restaurants
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_req public.payment_requests%rowtype;
+  v_rest public.restaurants%rowtype;
+begin
+  if not public.is_super_admin() then
+    raise exception 'Access denied: super admin privileges required';
+  end if;
+
+  select * into v_req from public.payment_requests where id = p_request_id;
+  if not found then
+    raise exception 'Payment request not found';
+  end if;
+
+  if v_req.status <> 'pending' then
+    raise exception 'Payment request is already %', v_req.status;
+  end if;
+
+  update public.payment_requests
+  set status = 'approved',
+      reviewed_at = now()
+  where id = p_request_id;
+
+  update public.restaurants
+  set plan_type = v_req.plan_type,
+      subscription_active = true,
+      subscription_end_date = greatest(coalesce(subscription_end_date, current_date), current_date) + 30
+  where id = v_req.restaurant_id
+  returning * into v_rest;
+
+  return v_rest;
+end;
+$$;
+
+create or replace function public.reject_payment_request(
+  p_request_id uuid,
+  p_note text default null
+)
+returns public.payment_requests
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_updated public.payment_requests%rowtype;
+begin
+  if not public.is_super_admin() then
+    raise exception 'Access denied: super admin privileges required';
+  end if;
+
+  update public.payment_requests
+  set status = 'rejected',
+      admin_note = nullif(btrim(coalesce(p_note, '')), ''),
+      reviewed_at = now()
+  where id = p_request_id and status = 'pending'
+  returning * into v_updated;
+
+  if not found then
+    raise exception 'Pending payment request not found';
+  end if;
+
+  return v_updated;
+end;
+$$;
+
+grant execute on function public.approve_payment_request(uuid) to authenticated;
+grant execute on function public.reject_payment_request(uuid, text) to authenticated;
