@@ -8,8 +8,8 @@ export const SAAS_CONFIG = {
   basicPrice: (import.meta.env.VITE_BASIC_PRICE as string | undefined) || '₹599',
   proPrice: (import.meta.env.VITE_PRO_PRICE as string | undefined) || '₹1,000',
   billingPeriod: '/month',
-  /** Optional WhatsApp number (digits only, with country code, e.g. 919876543210). */
-  salesWhatsApp: ((import.meta.env.VITE_SALES_WHATSAPP as string | undefined) || '').replace(
+  /** Sales WhatsApp number (digits only with country code). */
+  salesWhatsApp: ((import.meta.env.VITE_SALES_WHATSAPP as string | undefined) || '919007603299').replace(
     /\D/g,
     ''
   ),
