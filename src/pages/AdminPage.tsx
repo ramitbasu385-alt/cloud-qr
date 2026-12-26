@@ -111,6 +111,37 @@ export function AdminPage() {
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const [qrOpen, setQrOpen] = useState(false);
+  const [qrOpenedOnce, setQrOpenedOnce] = useState(false);
+  const [checklistDismissed, setChecklistDismissed] = useState(false);
+
+  useEffect(() => {
+    if (!slug) return;
+    try {
+      setQrOpenedOnce(localStorage.getItem(`cloudqr_qr_done_${slug}`) === '1');
+      setChecklistDismissed(localStorage.getItem(`cloudqr_checklist_hide_${slug}`) === '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [slug]);
+
+  const openQrModal = () => {
+    setQrOpen(true);
+    setQrOpenedOnce(true);
+    try {
+      localStorage.setItem(`cloudqr_qr_done_${slug}`, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const dismissChecklist = () => {
+    setChecklistDismissed(true);
+    try {
+      localStorage.setItem(`cloudqr_checklist_hide_${slug}`, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   // Menu CRUD modal state
   const [menuModalOpen, setMenuModalOpen] = useState(false);
@@ -603,7 +634,7 @@ export function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <Button variant="secondary" size="sm" onClick={() => setQrOpen(true)}>
+            <Button variant="secondary" size="sm" onClick={openQrModal}>
               <QrCode className="h-4 w-4 text-orange-600" /> Table QR
             </Button>
             <Link to={`/${restaurant.slug}/menu`} target="_blank">
@@ -675,6 +706,125 @@ export function AdminPage() {
         {/* ================= OVERVIEW & ORDERS ================= */}
         {tab === 'overview' && (
           <div className="space-y-6">
+            {/* First-Time Setup Checklist (auto-hides once all 3 done or dismissed) */}
+            {(() => {
+              const stepDish = menuItems.length > 0;
+              const stepGps =
+                restaurant.latitude !== null && restaurant.longitude !== null;
+              const stepQr = qrOpenedOnce;
+              const doneCount = [stepDish, stepGps, stepQr].filter(Boolean).length;
+              const allDone = doneCount === 3;
+              if (checklistDismissed || (allDone && orders.length > 0)) return null;
+
+              const steps = [
+                {
+                  done: stepDish,
+                  title: 'Add your first dish',
+                  desc: 'Create menu items with price, add-ons & spice levels.',
+                  actionLabel: stepDish ? 'Manage Menu' : 'Add Dish',
+                  onAction: () => {
+                    setTab('menu');
+                    if (!stepDish) openAddMenu();
+                  },
+                },
+                {
+                  done: stepGps,
+                  title: 'Set restaurant GPS location',
+                  desc: 'Enable Dine-in geofence & configure delivery charge.',
+                  actionLabel: stepGps ? 'Edit Settings' : 'Set GPS',
+                  onAction: () => setTab('settings'),
+                },
+                {
+                  done: stepQr,
+                  title: 'Print your Table QR code',
+                  desc: 'Download or print QR codes for tables or packaging.',
+                  actionLabel: stepQr ? 'View QR' : 'Open QR',
+                  onAction: openQrModal,
+                },
+              ];
+
+              return (
+                <div className="rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 via-white to-amber-50 p-5 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                          <Sparkles className="h-3 w-3" /> Quick Setup
+                        </span>
+                        <span className="text-xs font-bold text-slate-600">
+                          {doneCount} of 3 completed
+                        </span>
+                      </div>
+                      <h2 className="mt-1.5 text-base font-extrabold text-slate-900">
+                        {allDone
+                          ? 'Your restaurant is ready to accept orders! 🎉'
+                          : 'Complete these 3 steps to go live'}
+                      </h2>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={dismissChecklist}
+                      className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="mb-4 h-2 w-full overflow-hidden rounded-full bg-orange-100">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-orange-500 to-emerald-500 transition-all duration-500"
+                      style={{ width: `${(doneCount / 3) * 100}%` }}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {steps.map((s, i) => (
+                      <div
+                        key={s.title}
+                        className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                          s.done
+                            ? 'border-emerald-200 bg-emerald-50/60'
+                            : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+                              s.done
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-orange-100 text-orange-700'
+                            }`}
+                          >
+                            {s.done ? '✓' : i + 1}
+                          </span>
+                          <div>
+                            <p
+                              className={`text-sm font-bold ${
+                                s.done ? 'text-emerald-900 line-through' : 'text-slate-900'
+                              }`}
+                            >
+                              {s.title}
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-500">{s.desc}</p>
+                          </div>
+                        </div>
+                        <Button
+                          variant={s.done ? 'secondary' : 'primary'}
+                          size="sm"
+                          onClick={s.onAction}
+                          className="w-full"
+                        >
+                          {s.actionLabel}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                 <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">

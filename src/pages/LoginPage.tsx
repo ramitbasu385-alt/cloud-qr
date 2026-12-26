@@ -24,6 +24,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [mySlug, setMySlug] = useState<string | null>(null);
+  const [resolvingRedirect, setResolvingRedirect] = useState(false);
 
   // Onboarding form if user is logged in but hasn't created a restaurant yet
   const [createName, setCreateName] = useState('');
@@ -38,6 +39,9 @@ export function LoginPage() {
       return;
     }
 
+    let active = true;
+    setResolvingRedirect(true);
+
     supabase
       .from('restaurants')
       .select('slug')
@@ -45,9 +49,26 @@ export function LoginPage() {
       .limit(1)
       .maybeSingle()
       .then(({ data }) => {
-        if (data?.slug) setMySlug(data.slug);
+        if (!active) return;
+        const ownedSlug = data?.slug ?? null;
+        setMySlug(ownedSlug);
+
+        // Easy Flow: Auto-redirect straight into destination, own Admin Dashboard, or Super Admin
+        if (fromPath && fromPath !== '/login') {
+          navigate(fromPath, { replace: true });
+        } else if (ownedSlug) {
+          navigate(`/${ownedSlug}/admin`, { replace: true });
+        } else if (isSuperAdmin) {
+          navigate('/super-admin', { replace: true });
+        } else {
+          setResolvingRedirect(false);
+        }
       });
-  }, [user]);
+
+    return () => {
+      active = false;
+    };
+  }, [user, fromPath, isSuperAdmin, navigate]);
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,6 +169,12 @@ export function LoginPage() {
 
         <div className="rounded-3xl bg-white p-7 shadow-sm border border-slate-200">
           {user ? (
+            resolvingRedirect ? (
+              <div className="py-10 text-center space-y-3">
+                <div className="mx-auto h-8 w-8 animate-spin rounded-full border-3 border-orange-200 border-t-orange-600" />
+                <p className="text-sm font-semibold text-slate-700">Opening your dashboard...</p>
+              </div>
+            ) : (
             <div className="space-y-5">
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Welcome back</h1>
@@ -220,6 +247,7 @@ export function LoginPage() {
                 </button>
               </div>
             </div>
+            )
           ) : (
             <form onSubmit={(e) => void handleAuth(e)} className="space-y-4">
               <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1">

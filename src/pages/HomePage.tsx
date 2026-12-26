@@ -19,6 +19,7 @@ import {
 import { Button } from '../components/ui/Button';
 import { Tilt3D } from '../components/Tilt3D';
 import { Reveal } from '../components/Reveal';
+import { SAAS_CONFIG, buildSalesWhatsAppUrl } from '../lib/config';
 
 type DemoStep = 'customer' | 'kitchen' | 'owner';
 
@@ -45,6 +46,10 @@ export function HomePage() {
   };
 
   const handleHeroMouseLeave = () => setHeroTilt({ rx: 0, ry: 0 });
+
+  const waBasicUrl = buildSalesWhatsAppUrl('Basic');
+  const waProUrl = buildSalesWhatsAppUrl('Pro');
+  const waDemoUrl = buildSalesWhatsAppUrl('Demo');
 
   const features = [
     {
@@ -634,6 +639,17 @@ export function HomePage() {
                 <p className="mt-1 text-sm text-slate-500">
                   Digital QR ordering &amp; live kitchen operations.
                 </p>
+                <div className="mt-5 flex items-baseline gap-1">
+                  <span className="text-4xl font-extrabold tracking-tight text-slate-900">
+                    {SAAS_CONFIG.basicPrice}
+                  </span>
+                  <span className="text-sm font-medium text-slate-500">
+                    {SAAS_CONFIG.billingPeriod}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs font-semibold text-emerald-700">
+                  0% commission per order
+                </p>
                 <ul className="mt-6 space-y-3 flex-1">
                   {basicFeatures.map((item) => (
                     <li key={item} className="flex items-start gap-2.5 text-sm text-slate-700">
@@ -642,11 +658,23 @@ export function HomePage() {
                     </li>
                   ))}
                 </ul>
-                <Link to="/login?mode=signup" className="mt-8 block">
-                  <Button variant="secondary" size="lg" className="w-full">
-                    Get Started Free
-                  </Button>
-                </Link>
+                <div className="mt-8 space-y-2.5">
+                  <Link to="/login?mode=signup" className="block">
+                    <Button variant="secondary" size="lg" className="w-full">
+                      Register for Basic
+                    </Button>
+                  </Link>
+                  {waBasicUrl && (
+                    <a
+                      href={waBasicUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                    >
+                      <MessageCircle className="h-4 w-4 text-emerald-600" /> Ask on WhatsApp
+                    </a>
+                  )}
+                </div>
               </Tilt3D>
             </Reveal>
 
@@ -662,6 +690,17 @@ export function HomePage() {
                 <p className="mt-1 text-sm text-slate-600">
                   Full ordering, KDS, Repeat Customers CRM, WhatsApp &amp; Exports.
                 </p>
+                <div className="mt-5 flex items-baseline gap-1">
+                  <span className="text-4xl font-extrabold tracking-tight text-slate-900">
+                    {SAAS_CONFIG.proPrice}
+                  </span>
+                  <span className="text-sm font-medium text-slate-500">
+                    {SAAS_CONFIG.billingPeriod}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs font-semibold text-orange-700">
+                  0% commission • Instant UPI activation
+                </p>
                 <ul className="mt-6 space-y-3 flex-1">
                   {proFeatures.map((item) => (
                     <li key={item} className="flex items-start gap-2.5 text-sm text-slate-800">
@@ -670,15 +709,34 @@ export function HomePage() {
                     </li>
                   ))}
                 </ul>
-                <Link to="/login?mode=signup" className="mt-8 block">
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    className="relative overflow-hidden animate-shimmer w-full shadow-lg shadow-orange-600/25"
-                  >
-                    Register &amp; Upgrade to Pro
-                  </Button>
-                </Link>
+                <div className="mt-8 space-y-2.5">
+                  <Link to="/login?mode=signup" className="block">
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      className="relative overflow-hidden animate-shimmer w-full shadow-lg shadow-orange-600/25"
+                    >
+                      Register &amp; Upgrade to Pro
+                    </Button>
+                  </Link>
+                  {waProUrl ? (
+                    <a
+                      href={waProUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 transition-colors"
+                    >
+                      <MessageCircle className="h-4 w-4" /> Upgrade via WhatsApp (UPI)
+                    </a>
+                  ) : (
+                    <Link
+                      to="/login?mode=signup"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                    >
+                      <MessageCircle className="h-4 w-4 text-emerald-600" /> Instant UPI Upgrade Available
+                    </Link>
+                  )}
+                </div>
               </Tilt3D>
             </Reveal>
           </div>
@@ -699,15 +757,27 @@ export function HomePage() {
             Create your private restaurant workspace in under 60 seconds and print your first
             table QR code today.
           </p>
-          <Link to="/login?mode=signup" className="mt-7 inline-block">
-            <Button
-              variant="primary"
-              size="lg"
-              className="relative overflow-hidden animate-shimmer px-8 shadow-lg shadow-orange-600/30"
-            >
-              Launch Your Cloud QR <ArrowRight className="h-4 w-4" />
-            </Button>
-          </Link>
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <Link to="/login?mode=signup" className="inline-block">
+              <Button
+                variant="primary"
+                size="lg"
+                className="relative overflow-hidden animate-shimmer px-8 shadow-lg shadow-orange-600/30"
+              >
+                Launch Your Cloud QR <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+            {waDemoUrl && (
+              <a
+                href={waDemoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-base font-semibold text-white shadow-lg shadow-emerald-600/25 hover:bg-emerald-500 transition-colors"
+              >
+                <MessageCircle className="h-5 w-5" /> Book Live Demo
+              </a>
+            )}
+          </div>
         </Reveal>
       </section>
 
