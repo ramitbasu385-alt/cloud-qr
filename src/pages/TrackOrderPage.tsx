@@ -14,6 +14,9 @@ import {
   Receipt,
   MessageCircle,
   Smartphone,
+  Star,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type {
@@ -96,6 +99,7 @@ export function TrackOrderPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
+  const [showReviewPopup, setShowReviewPopup] = useState(false);
 
   const fetchTrackedOrder = useCallback(async () => {
     const { data, error: rpcErr } = await supabase.rpc('get_order_tracking', {
@@ -166,6 +170,37 @@ export function TrackOrderPage() {
 
     return () => window.clearInterval(timer);
   }, [order?.id, order?.status, fetchTrackedOrder]);
+
+  // Show Google Review popup once when order is marked Served
+  const validReviewUrl =
+    restaurant?.google_review_url && /^https?:\/\//i.test(restaurant.google_review_url.trim())
+      ? restaurant.google_review_url.trim()
+      : '';
+
+  useEffect(() => {
+    if (!order || order.status !== 'served' || !validReviewUrl) return;
+    const key = `cloudqr_review_seen_${slug}_${order.order_number}`;
+    try {
+      if (localStorage.getItem(key) === '1') return;
+    } catch {
+      // Ignore storage errors
+    }
+    const timer = window.setTimeout(() => {
+      setShowReviewPopup(true);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [order?.status, order?.order_number, validReviewUrl, slug]);
+
+  const dismissReviewPopup = () => {
+    setShowReviewPopup(false);
+    if (order) {
+      try {
+        localStorage.setItem(`cloudqr_review_seen_${slug}_${order.order_number}`, '1');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
 
   if (loading) {
     return (
@@ -292,6 +327,35 @@ export function TrackOrderPage() {
             </ol>
           </div>
         </div>
+
+        {/* Order Served Google Review Card */}
+        {order.status === 'served' && validReviewUrl && (
+          <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 via-white to-orange-50 p-5 shadow-xs text-center space-y-3">
+            <div className="inline-flex items-center justify-center gap-1 text-amber-500">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <Star key={i} className="h-5 w-5 fill-amber-400 text-amber-400" />
+              ))}
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Enjoyed your meal at {restaurant.name}?
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                A quick Google review helps our local team grow. It takes less than 20 seconds!
+              </p>
+            </div>
+            <a
+              href={validReviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={dismissReviewPopup}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-xs hover:bg-amber-400 transition-colors"
+            >
+              <Star className="h-4 w-4 fill-slate-950" /> Rate Us on Google
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
+        )}
 
         {/* Order Meta & Address */}
         <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-3">
@@ -478,6 +542,72 @@ export function TrackOrderPage() {
             )}
         </div>
       </div>
+
+      {/* Celebratory Google Review Popup (shown once when Served) */}
+      {showReviewPopup && validReviewUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="google-review-popup-title"
+        >
+          <div className="relative w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl border border-amber-100 space-y-4">
+            <button
+              type="button"
+              onClick={dismissReviewPopup}
+              aria-label="Close review popup"
+              className="absolute right-3.5 top-3.5 rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-500">
+              <Star className="h-8 w-8 fill-amber-400 text-amber-500" />
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                Order Served • Thank You!
+              </p>
+              <h2
+                id="google-review-popup-title"
+                className="text-xl font-extrabold text-slate-900"
+              >
+                Loved your food?
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Please spare 20 seconds to rate <span className="font-semibold text-slate-900">{restaurant.name}</span> on Google — it means the world to us!
+              </p>
+            </div>
+
+            <div className="flex justify-center gap-1 py-1">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <Star key={i} className="h-6 w-6 fill-amber-400 text-amber-400" />
+              ))}
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <a
+                href={validReviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={dismissReviewPopup}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-sm hover:bg-amber-400 transition-colors"
+              >
+                <Star className="h-4 w-4 fill-slate-950" /> Leave a Google Review
+                <ExternalLink className="h-4 w-4" />
+              </a>
+              <button
+                type="button"
+                onClick={dismissReviewPopup}
+                className="w-full rounded-xl py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                Maybe Later
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

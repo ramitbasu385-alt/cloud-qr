@@ -30,6 +30,9 @@ import {
   X,
   Tag,
   Printer,
+  Star,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { compressAndUploadMenuImage } from '../lib/imageUpload';
@@ -208,10 +211,17 @@ export function AdminPage() {
     enable_takeaway: true,
     enable_delivery: true,
     prep_time_minutes: '25',
+    google_review_url: '',
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [togglingOpen, setTogglingOpen] = useState(false);
   const [locating, setLocating] = useState(false);
+
+  // Kitchen Staff 4-digit PIN state
+  const [kitchenPinEnabled, setKitchenPinEnabled] = useState(false);
+  const [kitchenPinInput, setKitchenPinInput] = useState('');
+  const [savingKitchenPin, setSavingKitchenPin] = useState(false);
+  const [copiedKdsLink, setCopiedKdsLink] = useState(false);
 
   // CRM search
   const [crmSearch, setCrmSearch] = useState('');
@@ -257,9 +267,10 @@ export function AdminPage() {
       enable_takeaway: r.enable_takeaway ?? true,
       enable_delivery: r.enable_delivery ?? true,
       prep_time_minutes: String(r.prep_time_minutes ?? 25),
+      google_review_url: r.google_review_url || '',
     });
 
-    const [ordersRes, menuRes, couponsRes] = await Promise.all([
+    const [ordersRes, menuRes, couponsRes, pinStatusRes] = await Promise.all([
       supabase
         .from('orders')
         .select('*')
@@ -278,11 +289,16 @@ export function AdminPage() {
         .select('*')
         .eq('restaurant_id', r.id)
         .order('created_at', { ascending: false }),
+      supabase.rpc('get_kitchen_pin_status', { p_restaurant_id: r.id }),
     ]);
 
     if (ordersRes.data) setOrders(ordersRes.data as Order[]);
     if (menuRes.data) setMenuItems(menuRes.data as MenuItem[]);
     if (couponsRes.data) setCoupons(couponsRes.data as Coupon[]);
+    if (pinStatusRes.data && typeof pinStatusRes.data === 'object') {
+      const ps = pinStatusRes.data as { enabled?: boolean };
+      setKitchenPinEnabled(Boolean(ps.enabled));
+    }
 
     setLoading(false);
   }, [slug]);
@@ -737,6 +753,13 @@ export function AdminPage() {
 
     setSavingSettings(true);
 
+    const reviewUrl = settingsForm.google_review_url.trim();
+    if (reviewUrl && !/^https?:\/\//i.test(reviewUrl)) {
+      showToast('err', 'Google Review Link must start with https:// or http://');
+      setSavingSettings(false);
+      return;
+    }
+
     const lat = settingsForm.latitude.trim() === '' ? null : Number(settingsForm.latitude);
     const lng = settingsForm.longitude.trim() === '' ? null : Number(settingsForm.longitude);
 
@@ -762,6 +785,7 @@ export function AdminPage() {
           240,
           Math.max(5, Number(settingsForm.prep_time_minutes) || 25)
         ),
+        google_review_url: reviewUrl,
       })
       .eq('id', restaurant.id)
       .select('*')
@@ -774,6 +798,47 @@ export function AdminPage() {
       showToast('ok', 'Restaurant settings saved successfully.');
     }
     setSavingSettings(false);
+  };
+
+  const saveKitchenPin = async (pinToSave: string) => {
+    if (!restaurant) return;
+    const clean = pinToSave.trim();
+    if (clean !== '' && !/^[0-9]{4}$/.test(clean)) {
+      showToast('err', 'Kitchen PIN must be exactly 4 digits (e.g. 2468).');
+      return;
+    }
+    setSavingKitchenPin(true);
+    const { data, error: rpcErr } = await supabase.rpc('set_kitchen_pin', {
+      p_restaurant_id: restaurant.id,
+      p_pin: clean,
+    });
+    if (rpcErr) {
+      showToast('err', rpcErr.message);
+    } else {
+      const enabled = Boolean((data as { enabled?: boolean } | null)?.enabled);
+      setKitchenPinEnabled(enabled);
+      setKitchenPinInput('');
+      showToast(
+        'ok',
+        enabled
+          ? 'Kitchen Staff 4-digit PIN updated! Previous tablet sessions were logged out.'
+          : 'Kitchen Staff PIN disabled. Staff sessions logged out.'
+      );
+    }
+    setSavingKitchenPin(false);
+  };
+
+  const copyKdsLink = async () => {
+    if (!restaurant) return;
+    const url = `${window.location.origin}/${restaurant.slug}/kitchen`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedKdsLink(true);
+      showToast('ok', 'Kitchen KDS link copied!');
+      setTimeout(() => setCopiedKdsLink(false), 2500);
+    } catch {
+      showToast('err', `Copy manually: ${url}`);
+    }
   };
 
   const captureCurrentCoords = async () => {
@@ -2029,6 +2094,99 @@ export function AdminPage() {
                     </select>
                   </div>
                 </div>
+              </div>
+
+              {/* Kitchen Staff 4-digit PIN */}
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-900 p-4 text-white space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-orange-400" />
+                    <p className="text-xs font-bold">
+                      Kitchen Staff 4-Digit PIN (Share KDS without Owner Password)
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      kitchenPinEnabled
+                        ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {kitchenPinEnabled ? '● PIN Active' : '○ Not Set'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-300">
+                  Chefs open the KDS link below and enter this 4-digit PIN — they can view tickets,
+                  update status &amp; mark Paid, without seeing your Admin panel or revenue.
+                  (Auto-locks for 15 min after 5 wrong tries.)
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    pattern="[0-9]*"
+                    value={kitchenPinInput}
+                    onChange={(e) =>
+                      setKitchenPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))
+                    }
+                    placeholder={kitchenPinEnabled ? 'New 4-digit PIN' : 'Set 4-digit PIN'}
+                    className="w-40 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 font-mono text-sm tracking-[0.25em] text-white placeholder:tracking-normal placeholder:text-slate-400 focus:border-orange-500 focus:outline-none"
+                  />
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={savingKitchenPin}
+                    disabled={kitchenPinInput.length !== 4}
+                    onClick={() => void saveKitchenPin(kitchenPinInput)}
+                  >
+                    {kitchenPinEnabled ? 'Update PIN' : 'Enable PIN'}
+                  </Button>
+                  {kitchenPinEnabled && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={savingKitchenPin}
+                      onClick={() => void saveKitchenPin('')}
+                    >
+                      Disable PIN
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void copyKdsLink()}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    {copiedKdsLink ? 'Copied!' : 'Copy KDS Link'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Google Review Popup Link */}
+              <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Star className="h-4 w-4 text-amber-500 fill-amber-400" />
+                  <p className="text-xs font-bold text-amber-950">
+                    Google Review Pop-up (Auto-shown when order is Served)
+                  </p>
+                </div>
+                <input
+                  type="url"
+                  value={settingsForm.google_review_url}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, google_review_url: e.target.value }))
+                  }
+                  placeholder="https://g.page/r/your-cafe-review-link/review"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
+                />
+                <p className="text-[11px] text-slate-600">
+                  Paste your Google Business Profile &ldquo;Ask for reviews&rdquo; link. Leave blank to disable the pop-up.
+                </p>
               </div>
 
               <div className="sm:col-span-2 space-y-2">

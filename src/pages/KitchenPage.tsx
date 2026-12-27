@@ -18,6 +18,9 @@ import {
   ShieldAlert,
   LogOut,
   Printer,
+  Lock,
+  Delete,
+  KeyRound,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -75,12 +78,26 @@ const STATUS_BADGE: Record<OrderStatus, { label: string; className: string }> = 
 
 export function KitchenPage() {
   const { slug = '' } = useParams<{ slug: string }>();
-  const { user, isSuperAdmin, signOut } = useAuth();
+  const { user, isSuperAdmin, loading: authLoading, signOut } = useAuth();
+
+  const tokenStorageKey = `cloudqr_kitchen_token_${slug}`;
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [pinToken, setPinToken] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(`cloudqr_kitchen_token_${slug}`);
+    } catch {
+      return null;
+    }
+  });
+  const [pinEnabled, setPinEnabled] = useState<boolean | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [pinSubmitting, setPinSubmitting] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [showServed, setShowServed] = useState(false);
@@ -92,6 +109,33 @@ export function KitchenPage() {
 
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const initialPinLoadDoneRef = useRef(false);
+
+  const clearPinSession = () => {
+    setPinToken(null);
+    knownOrderIdsRef.current = new Set();
+    initialPinLoadDoneRef.current = false;
+    setLiveConnected(false);
+    try {
+      sessionStorage.removeItem(tokenStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Sync pinToken if slug changes
+  useEffect(() => {
+    try {
+      setPinToken(sessionStorage.getItem(`cloudqr_kitchen_token_${slug}`));
+    } catch {
+      setPinToken(null);
+    }
+    setPinInput('');
+    setPinError(null);
+    initialPinLoadDoneRef.current = false;
+    knownOrderIdsRef.current = new Set();
+  }, [slug]);
 
   // Live 1-second timer tick
   useEffect(() => {
@@ -99,9 +143,9 @@ export function KitchenPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Load restaurant & initial orders
+  // Load restaurant info & check PIN availability
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || authLoading) return;
     let active = true;
 
     async function load() {
@@ -122,22 +166,37 @@ export function KitchenPage() {
         return;
       }
 
-      setRestaurant(rest as Restaurant);
+      const r = rest as Restaurant;
+      setRestaurant(r);
 
-      const { data: ordData, error: ordErr } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('restaurant_id', rest.id)
-        .order('created_at', { ascending: false })
-        .limit(120);
+      const ownerOk = Boolean(
+        user && (isSuperAdmin || (r.owner_id && r.owner_id === user.id))
+      );
 
-      if (!active) return;
+      if (ownerOk) {
+        const { data: ordData, error: ordErr } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('restaurant_id', r.id)
+          .order('created_at', { ascending: false })
+          .limit(120);
 
-      if (ordErr) {
-        setError(ordErr.message);
-      } else {
-        setOrders((ordData ?? []) as Order[]);
+        if (!active) return;
+        if (ordErr) {
+          setError(ordErr.message);
+        } else {
+          setOrders((ordData ?? []) as Order[]);
+        }
+        setLoading(false);
+        return;
       }
+
+      // Not owner/super admin — check whether restaurant has a 4-digit Kitchen PIN configured
+      const { data: hasPin } = await supabase.rpc('has_kitchen_pin_enabled', {
+        p_slug: slug,
+      });
+      if (!active) return;
+      setPinEnabled(Boolean(hasPin));
       setLoading(false);
     }
 
@@ -145,12 +204,15 @@ export function KitchenPage() {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, authLoading, user?.id, isSuperAdmin]);
 
-  // Real-time orders subscription (only for authorized owner / super admin)
+  const isOwnerAuthorized = Boolean(
+    restaurant && user && (isSuperAdmin || (restaurant.owner_id && restaurant.owner_id === user.id))
+  );
+
+  // Real-time orders subscription (for authenticated owner / super admin)
   useEffect(() => {
-    if (!restaurant?.id || !user) return;
-    if (!isSuperAdmin && restaurant.owner_id !== user.id) return;
+    if (!restaurant?.id || !isOwnerAuthorized) return;
 
     const channel = supabase
       .channel(`kitchen-orders:${restaurant.id}`)
@@ -169,7 +231,6 @@ export function KitchenPage() {
             return [newOrder, ...prev];
           });
 
-          // Visual highlight
           setHighlightedIds((prev) => {
             const next = new Set(prev);
             next.add(newOrder.id);
@@ -183,7 +244,6 @@ export function KitchenPage() {
             });
           }, 8000);
 
-          // Audio chime
           if (soundEnabledRef.current) {
             playNewOrderChime();
           }
@@ -222,7 +282,146 @@ export function KitchenPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [restaurant?.id, user, isSuperAdmin, restaurant?.owner_id]);
+  }, [restaurant?.id, isOwnerAuthorized]);
+
+  // Secure polling loop for PIN-authenticated kitchen staff (no public SELECT on orders)
+  useEffect(() => {
+    if (!restaurant?.id || isOwnerAuthorized || !pinToken) return;
+    let active = true;
+
+    async function fetchStaffOrders() {
+      const { data, error: rpcErr } = await supabase.rpc('get_kitchen_orders', {
+        p_slug: slug,
+        p_token: pinToken,
+      });
+
+      if (!active) return;
+
+      if (rpcErr) {
+        if (/invalid|expired/i.test(rpcErr.message)) {
+          setPinError('Kitchen session expired. Please re-enter the 4-digit PIN.');
+          clearPinSession();
+        } else {
+          setLiveConnected(false);
+        }
+        return;
+      }
+
+      const list = (Array.isArray(data) ? data : []) as Order[];
+      setLiveConnected(true);
+
+      if (initialPinLoadDoneRef.current) {
+        const freshIds = list
+          .map((o) => o.id)
+          .filter((id) => !knownOrderIdsRef.current.has(id));
+
+        if (freshIds.length > 0) {
+          setHighlightedIds((prev) => {
+            const next = new Set(prev);
+            for (const fid of freshIds) next.add(fid);
+            return next;
+          });
+          setTimeout(() => {
+            setHighlightedIds((prev) => {
+              const next = new Set(prev);
+              for (const fid of freshIds) next.delete(fid);
+              return next;
+            });
+          }, 8000);
+          if (soundEnabledRef.current) {
+            playNewOrderChime();
+          }
+        }
+      } else {
+        initialPinLoadDoneRef.current = true;
+      }
+
+      knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+      setOrders(list);
+    }
+
+    void fetchStaffOrders();
+    const timer = window.setInterval(() => {
+      void fetchStaffOrders();
+    }, 4000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [restaurant?.id, isOwnerAuthorized, pinToken, slug]);
+
+  const submitPin = async (pinValue: string) => {
+    if (pinValue.length !== 4 || pinSubmitting) return;
+    setPinSubmitting(true);
+    setPinError(null);
+
+    const { data, error: rpcErr } = await supabase.rpc('verify_kitchen_pin', {
+      p_slug: slug,
+      p_pin: pinValue,
+    });
+
+    if (rpcErr) {
+      setPinError(rpcErr.message);
+      setPinInput('');
+      setPinSubmitting(false);
+      return;
+    }
+
+    const res = data as { ok?: boolean; token?: string; error?: string } | null;
+    if (!res?.ok || !res.token) {
+      setPinError(res?.error ?? 'Incorrect PIN. Please try again.');
+      setPinInput('');
+      setPinSubmitting(false);
+      return;
+    }
+
+    try {
+      sessionStorage.setItem(tokenStorageKey, res.token);
+    } catch {
+      // Ignore storage errors
+    }
+    initialPinLoadDoneRef.current = false;
+    knownOrderIdsRef.current = new Set();
+    setPinInput('');
+    setPinToken(res.token);
+    setPinSubmitting(false);
+  };
+
+  const handlePinDigit = (digit: string) => {
+    if (pinSubmitting || pinInput.length >= 4) return;
+    const next = `${pinInput}${digit}`;
+    setPinInput(next);
+    setPinError(null);
+    if (next.length === 4) {
+      void submitPin(next);
+    }
+  };
+
+  const handlePinLock = async () => {
+    const tokenToRevoke = pinToken;
+    clearPinSession();
+    setOrders([]);
+    if (tokenToRevoke) {
+      await supabase.rpc('kitchen_pin_logout', { p_token: tokenToRevoke });
+    }
+  };
+
+  // Allow keyboard typing on the PIN pad
+  useEffect(() => {
+    if (loading || !restaurant || isOwnerAuthorized || pinToken || !pinEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key >= '0' && e.key <= '9') {
+        handlePinDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        setPinInput((p) => p.slice(0, -1));
+      } else if (e.key === 'Escape') {
+        setPinInput('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const toggleAudio = async () => {
     if (!soundEnabled) {
@@ -238,21 +437,42 @@ export function KitchenPage() {
 
   const updateOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
     setUpdatingId(orderId);
-    // Optimistic update for snappy kitchen response
+    const prevOrders = orders;
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
     );
 
-    const { error: err } = await supabase
-      .from('orders')
-      .update({ status: nextStatus })
-      .eq('id', orderId);
+    if (isOwnerAuthorized) {
+      const { error: err } = await supabase
+        .from('orders')
+        .update({ status: nextStatus })
+        .eq('id', orderId);
 
-    if (err) {
-      // Revert by re-fetching on error
-      const { data } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
-      if (data) {
-        setOrders((prev) => prev.map((o) => (o.id === orderId ? (data as Order) : o)));
+      if (err) {
+        const { data } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
+        if (data) {
+          setOrders((prev) => prev.map((o) => (o.id === orderId ? (data as Order) : o)));
+        } else {
+          setOrders(prevOrders);
+        }
+      }
+    } else if (pinToken) {
+      const { data, error: rpcErr } = await supabase.rpc('kitchen_update_order', {
+        p_slug: slug,
+        p_token: pinToken,
+        p_order_id: orderId,
+        p_status: nextStatus,
+        p_payment_status: null,
+      });
+      if (rpcErr) {
+        setOrders(prevOrders);
+        if (/invalid|expired/i.test(rpcErr.message)) {
+          setPinError('Kitchen session expired. Please re-enter the PIN.');
+          clearPinSession();
+        }
+      } else if (data) {
+        const updated = data as Order;
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
       }
     }
     setUpdatingId(null);
@@ -263,16 +483,41 @@ export function KitchenPage() {
     setOrders((prev) =>
       prev.map((o) => (o.id === order.id ? { ...o, payment_status: nextStatus } : o))
     );
-    const { error: err } = await supabase
-      .from('orders')
-      .update({ payment_status: nextStatus })
-      .eq('id', order.id);
-    if (err) {
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === order.id ? { ...o, payment_status: order.payment_status } : o
-        )
-      );
+
+    if (isOwnerAuthorized) {
+      const { error: err } = await supabase
+        .from('orders')
+        .update({ payment_status: nextStatus })
+        .eq('id', order.id);
+      if (err) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id ? { ...o, payment_status: order.payment_status } : o
+          )
+        );
+      }
+    } else if (pinToken) {
+      const { data, error: rpcErr } = await supabase.rpc('kitchen_update_order', {
+        p_slug: slug,
+        p_token: pinToken,
+        p_order_id: order.id,
+        p_status: null,
+        p_payment_status: nextStatus,
+      });
+      if (rpcErr) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id ? { ...o, payment_status: order.payment_status } : o
+          )
+        );
+        if (/invalid|expired/i.test(rpcErr.message)) {
+          setPinError('Kitchen session expired. Please re-enter the PIN.');
+          clearPinSession();
+        }
+      } else if (data) {
+        const updated = data as Order;
+        setOrders((prev) => prev.map((o) => (o.id === order.id ? updated : o)));
+      }
     }
   };
 
@@ -326,11 +571,106 @@ export function KitchenPage() {
 
   const symbol = restaurant.currency_symbol || '₹';
 
-  const isAuthorized = Boolean(
-    user && (isSuperAdmin || (restaurant.owner_id && restaurant.owner_id === user.id))
-  );
+  const isAuthorized = isOwnerAuthorized || Boolean(pinToken);
 
   if (!isAuthorized) {
+    if (pinEnabled) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-slate-800 p-7 text-center shadow-2xl space-y-5">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-600/20 text-orange-400 ring-1 ring-orange-500/30">
+              <KeyRound className="h-6 w-6" />
+            </div>
+
+            <div>
+              <h1 className="text-xl font-extrabold tracking-tight">{restaurant.name}</h1>
+              <p className="mt-1 text-xs text-slate-400">
+                Enter the 4-digit Kitchen Staff PIN to open live orders
+              </p>
+            </div>
+
+            {/* 4 PIN Dots */}
+            <div className="flex items-center justify-center gap-3 py-1">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className={`h-4 w-4 rounded-full border-2 transition-all ${
+                    pinInput.length > idx
+                      ? 'border-orange-500 bg-orange-500 scale-110'
+                      : 'border-slate-600 bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+
+            {pinError && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-300">
+                {pinError}
+              </div>
+            )}
+
+            {/* Touch-friendly Keypad */}
+            <div className="grid grid-cols-3 gap-2.5">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                <button
+                  key={digit}
+                  type="button"
+                  disabled={pinSubmitting}
+                  onClick={() => handlePinDigit(digit)}
+                  className="h-14 rounded-2xl bg-slate-800 text-xl font-extrabold text-white ring-1 ring-slate-700 hover:bg-slate-700 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={pinSubmitting}
+                onClick={() => {
+                  setPinInput('');
+                  setPinError(null);
+                }}
+                className="h-14 rounded-2xl bg-slate-800/60 text-xs font-bold text-slate-400 ring-1 ring-slate-800 hover:bg-slate-800 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={pinSubmitting}
+                onClick={() => handlePinDigit('0')}
+                className="h-14 rounded-2xl bg-slate-800 text-xl font-extrabold text-white ring-1 ring-slate-700 hover:bg-slate-700 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                disabled={pinSubmitting}
+                onClick={() => setPinInput((p) => p.slice(0, -1))}
+                aria-label="Backspace"
+                className="flex h-14 items-center justify-center rounded-2xl bg-slate-800/60 text-slate-300 ring-1 ring-slate-800 hover:bg-slate-800 hover:text-white cursor-pointer"
+              >
+                <Delete className="h-5 w-5" />
+              </button>
+            </div>
+
+            {pinSubmitting && (
+              <p className="text-xs font-semibold text-orange-400 animate-pulse">
+                Verifying PIN...
+              </p>
+            )}
+
+            <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+              <Link to="/" className="hover:text-white">
+                ← Home
+              </Link>
+              <Link to="/login" className="text-orange-400 hover:text-orange-300 font-semibold">
+                Owner? Sign in with email
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
         <div className="max-w-md w-full rounded-2xl bg-slate-900 border border-slate-800 p-8 text-center">
@@ -339,24 +679,43 @@ export function KitchenPage() {
           </div>
           <h1 className="text-xl font-bold">Private Kitchen Display</h1>
           <p className="mt-2 text-sm text-slate-400">
-            Your account (<span className="font-semibold text-white">{user?.email}</span>) does not
-            have access to <span className="font-semibold text-white">{restaurant.name}</span>'s
-            kitchen board. Only this restaurant's owner can view its live orders.
+            {user ? (
+              <>
+                Your account (<span className="font-semibold text-white">{user.email}</span>) does
+                not have access to <span className="font-semibold text-white">{restaurant.name}</span>
+                &apos;s kitchen board.
+              </>
+            ) : (
+              <>
+                No Kitchen Staff PIN has been set yet for{' '}
+                <span className="font-semibold text-white">{restaurant.name}</span>. Ask the owner
+                to enable one in <span className="text-orange-300">Admin → Settings</span>.
+              </>
+            )}
           </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
+          <div className="mt-6 flex items-center justify-center gap-3 flex-wrap">
             <Link
               to="/"
               className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700"
             >
               <ArrowLeft className="h-4 w-4" /> Home
             </Link>
-            <button
-              type="button"
-              onClick={() => void signOut()}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" /> Sign Out
-            </button>
+            {user ? (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" /> Sign Out
+              </button>
+            ) : (
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-500"
+              >
+                Owner Sign In
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -434,12 +793,22 @@ export function KitchenPage() {
               {showServed ? 'Showing Served' : 'Show Served'}
             </button>
 
-            <Link
-              to={`/${slug}/admin`}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white"
-            >
-              Admin
-            </Link>
+            {isOwnerAuthorized ? (
+              <Link
+                to={`/${slug}/admin`}
+                className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                Admin
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handlePinLock()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-300 cursor-pointer"
+              >
+                <Lock className="h-3.5 w-3.5" /> Lock KDS
+              </button>
+            )}
           </div>
         </div>
 

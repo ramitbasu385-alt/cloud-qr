@@ -25,6 +25,7 @@ export interface Restaurant {
   enable_takeaway: boolean;
   enable_delivery: boolean;
   prep_time_minutes: number;
+  google_review_url: string;
   plan_type: PlanType;
   subscription_active: boolean;
   subscription_end_date: string | null;
