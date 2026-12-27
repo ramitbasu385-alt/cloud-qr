@@ -25,8 +25,12 @@ import {
   ShieldAlert,
   Crown,
   CreditCard,
+  Upload,
+  Loader2,
+  X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { compressAndUploadMenuImage } from '../lib/imageUpload';
 import { useAuth } from '../contexts/AuthContext';
 import type {
   AddOnOption,
@@ -151,6 +155,25 @@ export function AdminPage() {
   const [menuModalOpen, setMenuModalOpen] = useState(false);
   const [menuForm, setMenuForm] = useState<MenuFormState>(emptyMenuForm);
   const [savingMenu, setSavingMenu] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !restaurant) return;
+    setUploadError(null);
+    setUploadingImage(true);
+    try {
+      const { publicUrl, sizeKb } = await compressAndUploadMenuImage(restaurant.id, file);
+      setMenuForm((f) => ({ ...f, image_url: publicUrl }));
+      showToast('ok', `Photo uploaded & auto-compressed (${sizeKb} KB)!`);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Photo upload failed.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   // Settings form state
   const [settingsForm, setSettingsForm] = useState({
@@ -411,11 +434,13 @@ export function AdminPage() {
 
   // Menu CRUD handlers
   const openAddMenu = () => {
+    setUploadError(null);
     setMenuForm(emptyMenuForm);
     setMenuModalOpen(true);
   };
 
   const openEditMenu = (item: MenuItem) => {
+    setUploadError(null);
     setMenuForm({
       id: item.id,
       name: item.name,
@@ -1789,15 +1814,68 @@ export function AdminPage() {
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Image URL</label>
-              <input
-                type="url"
-                value={menuForm.image_url}
-                onChange={(e) => setMenuForm((f) => ({ ...f, image_url: e.target.value }))}
-                placeholder="https://..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
-              />
+            <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-800">Dish Photo</p>
+                  <p className="text-[10px] text-slate-500">
+                    Upload directly from phone/PC (auto-compressed WebP, max 1 MB) or paste a URL.
+                  </p>
+                </div>
+
+                <label
+                  className={`inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-orange-700 transition-colors cursor-pointer ${
+                    uploadingImage ? 'opacity-60 pointer-events-none' : ''
+                  }`}
+                >
+                  {uploadingImage ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Compressing &amp; Uploading...
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3.5 w-3.5" /> Upload Photo
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handlePhotoUpload(e)}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {uploadError && (
+                <p className="text-[11px] font-medium text-rose-600">{uploadError}</p>
+              )}
+
+              <div className="flex items-center gap-3">
+                {menuForm.image_url && (
+                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <img
+                      src={menuForm.image_url}
+                      alt="Dish preview"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMenuForm((f) => ({ ...f, image_url: '' }))}
+                      aria-label="Remove photo"
+                      className="absolute right-0.5 top-0.5 rounded-full bg-slate-900/75 p-0.5 text-white hover:bg-rose-600 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="url"
+                  value={menuForm.image_url}
+                  onChange={(e) => setMenuForm((f) => ({ ...f, image_url: e.target.value }))}
+                  placeholder="Or paste Image URL (https://...)"
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+                />
+              </div>
             </div>
           </div>
 
