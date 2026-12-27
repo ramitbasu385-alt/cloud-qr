@@ -15,6 +15,8 @@ import {
   BellRing,
   Flame,
   TrendingUp,
+  Menu,
+  X,
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Tilt3D } from '../components/Tilt3D';
@@ -27,6 +29,7 @@ export function HomePage() {
   const [heroTilt, setHeroTilt] = useState({ rx: 0, ry: 0 });
   const [activeStep, setActiveStep] = useState<DemoStep>('customer');
   const [pauseAuto, setPauseAuto] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Auto-cycle the 3D interactive walkthrough every 4.5 seconds unless user clicked a tab
   useEffect(() => {
@@ -152,16 +155,17 @@ export function HomePage() {
             </span>
           </Link>
 
-          <nav className="flex items-center gap-2 sm:gap-3">
+          {/* Desktop Navigation */}
+          <nav className="hidden sm:flex items-center gap-3">
             <a
               href="#how-it-works"
-              className="hidden sm:inline-block text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors"
+              className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors"
             >
               How It Works
             </a>
             <a
               href="#pricing"
-              className="hidden sm:inline-block text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors mr-1"
+              className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors mr-1"
             >
               Pricing
             </a>
@@ -176,7 +180,65 @@ export function HomePage() {
               </Button>
             </Link>
           </nav>
+
+          {/* Mobile Compact Actions + Hamburger */}
+          <div className="flex sm:hidden items-center gap-2">
+            <Link to="/login?mode=signup" onClick={() => setMobileMenuOpen(false)}>
+              <Button variant="primary" size="sm" className="relative overflow-hidden animate-shimmer px-3">
+                Register
+              </Button>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((open) => !open)}
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={mobileMenuOpen}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition-all cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Dropdown Menu */}
+        {mobileMenuOpen && (
+          <div className="sm:hidden border-t border-slate-200/80 bg-white/95 backdrop-blur-lg px-4 py-3 shadow-lg animate-slide-up">
+            <div className="flex flex-col gap-1">
+              <a
+                href="#how-it-works"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-orange-50 hover:text-orange-700 transition-colors"
+              >
+                How It Works
+              </a>
+              <a
+                href="#pricing"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-orange-50 hover:text-orange-700 transition-colors"
+              >
+                Pricing
+              </a>
+              <Link
+                to="/login"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-orange-50 hover:text-orange-700 transition-colors"
+              >
+                Sign In
+              </Link>
+              <div className="pt-2 mt-1 border-t border-slate-100">
+                <Link
+                  to="/login?mode=signup"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="block"
+                >
+                  <Button variant="primary" size="md" className="w-full">
+                    Register Restaurant <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* ================= 3D ANIMATED HERO ================= */}
