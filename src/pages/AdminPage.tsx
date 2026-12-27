@@ -161,8 +161,14 @@ export function AdminPage() {
     whatsapp_template: '',
     order_whatsapp_number: '',
     order_mode: 'both' as 'kds' | 'whatsapp' | 'both',
+    is_open: true,
+    enable_dine_in: true,
+    enable_takeaway: true,
+    enable_delivery: true,
+    prep_time_minutes: '25',
   });
   const [savingSettings, setSavingSettings] = useState(false);
+  const [togglingOpen, setTogglingOpen] = useState(false);
   const [locating, setLocating] = useState(false);
 
   // CRM search
@@ -202,6 +208,11 @@ export function AdminPage() {
       whatsapp_template: r.whatsapp_template || '',
       order_whatsapp_number: r.order_whatsapp_number || '',
       order_mode: r.order_mode || 'both',
+      is_open: r.is_open ?? true,
+      enable_dine_in: r.enable_dine_in ?? true,
+      enable_takeaway: r.enable_takeaway ?? true,
+      enable_delivery: r.enable_delivery ?? true,
+      prep_time_minutes: String(r.prep_time_minutes ?? 25),
     });
 
     const [ordersRes, menuRes] = await Promise.all([
@@ -507,10 +518,46 @@ export function AdminPage() {
     }
   };
 
+  const toggleRestaurantOpen = async () => {
+    if (!restaurant) return;
+    setTogglingOpen(true);
+    const nextOpen = !(restaurant.is_open ?? true);
+    const { data, error: err } = await supabase
+      .from('restaurants')
+      .update({ is_open: nextOpen })
+      .eq('id', restaurant.id)
+      .select('*')
+      .single();
+
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setRestaurant(data as Restaurant);
+      setSettingsForm((s) => ({ ...s, is_open: nextOpen }));
+      showToast(
+        'ok',
+        nextOpen
+          ? 'Restaurant is now OPEN — accepting live orders!'
+          : 'Restaurant is now CLOSED — ordering paused on customer phones.'
+      );
+    }
+    setTogglingOpen(false);
+  };
+
   // Settings save handler
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restaurant) return;
+
+    if (
+      !settingsForm.enable_dine_in &&
+      !settingsForm.enable_takeaway &&
+      !settingsForm.enable_delivery
+    ) {
+      showToast('err', 'Keep at least one order type (Dine-in, Takeaway, or Delivery) enabled.');
+      return;
+    }
+
     setSavingSettings(true);
 
     const lat = settingsForm.latitude.trim() === '' ? null : Number(settingsForm.latitude);
@@ -528,6 +575,14 @@ export function AdminPage() {
         whatsapp_template: settingsForm.whatsapp_template,
         order_whatsapp_number: settingsForm.order_whatsapp_number.replace(/\D/g, ''),
         order_mode: settingsForm.order_mode,
+        is_open: settingsForm.is_open,
+        enable_dine_in: settingsForm.enable_dine_in,
+        enable_takeaway: settingsForm.enable_takeaway,
+        enable_delivery: settingsForm.enable_delivery,
+        prep_time_minutes: Math.min(
+          240,
+          Math.max(5, Number(settingsForm.prep_time_minutes) || 25)
+        ),
       })
       .eq('id', restaurant.id)
       .select('*')
@@ -644,6 +699,24 @@ export function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              disabled={togglingOpen}
+              onClick={() => void toggleRestaurantOpen()}
+              className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-extrabold border transition-all cursor-pointer disabled:opacity-50 ${
+                restaurant.is_open !== false
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+              }`}
+              title="Toggle live accepting orders status"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  restaurant.is_open !== false ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                }`}
+              />
+              {restaurant.is_open !== false ? 'OPEN' : 'CLOSED'}
+            </button>
             <Link to={`/${restaurant.slug}/billing`}>
               <Button variant={subscriptionActiveNow ? 'secondary' : 'primary'} size="sm">
                 <CreditCard className="h-4 w-4" /> {subscriptionActiveNow ? 'Billing' : 'Pay & Activate'}
@@ -1216,7 +1289,109 @@ export function AdminPage() {
             <div>
               <h2 className="text-lg font-bold text-slate-900">Restaurant Settings</h2>
               <p className="text-xs text-slate-500">
-                Configure geofence GPS coordinates, delivery charges, and your WhatsApp promo message.
+                Configure service types, live open/closed status, geofence GPS, delivery charges, and WhatsApp settings.
+              </p>
+            </div>
+
+            {/* Service Modes & Live Open Status */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">
+                    Service Types (Cloud Kitchen / Café / Restaurant)
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Choose which order options appear on your menu — affects only your restaurant.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.is_open}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, is_open: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-emerald-600"
+                  />
+                  <span className={settingsForm.is_open ? 'text-emerald-700' : 'text-rose-700'}>
+                    {settingsForm.is_open ? 'Currently OPEN' : 'Currently CLOSED'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                <label
+                  className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition-colors ${
+                    settingsForm.enable_dine_in
+                      ? 'border-orange-400 bg-orange-50 text-orange-900'
+                      : 'border-slate-200 bg-white text-slate-500'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.enable_dine_in}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, enable_dine_in: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-orange-600"
+                  />
+                  Dine-in (Table)
+                </label>
+
+                <label
+                  className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition-colors ${
+                    settingsForm.enable_takeaway
+                      ? 'border-sky-400 bg-sky-50 text-sky-900'
+                      : 'border-slate-200 bg-white text-slate-500'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.enable_takeaway}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, enable_takeaway: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-sky-600"
+                  />
+                  Takeaway
+                </label>
+
+                <label
+                  className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold cursor-pointer transition-colors ${
+                    settingsForm.enable_delivery
+                      ? 'border-violet-400 bg-violet-50 text-violet-900'
+                      : 'border-slate-200 bg-white text-slate-500'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={settingsForm.enable_delivery}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, enable_delivery: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-violet-600"
+                  />
+                  Delivery
+                </label>
+
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    Est. Prep Time (min)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={settingsForm.prep_time_minutes}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, prep_time_minutes: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                💡 Cloud Kitchen tip: uncheck <strong>Dine-in</strong> to hide table numbers &amp; GPS check while keeping Takeaway &amp; Delivery active.
               </p>
             </div>
 

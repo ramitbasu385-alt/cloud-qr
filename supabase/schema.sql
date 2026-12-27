@@ -55,6 +55,11 @@ create table if not exists public.restaurants (
   whatsapp_template text not null default 'Hi {name}, thank you for ordering from {restaurant}! Show this message on your next order for a special treat.',
   order_whatsapp_number text not null default '',
   order_mode text not null default 'both' check (order_mode in ('kds', 'whatsapp', 'both')),
+  is_open boolean not null default true,
+  enable_dine_in boolean not null default true,
+  enable_takeaway boolean not null default true,
+  enable_delivery boolean not null default true,
+  prep_time_minutes integer not null default 25 check (prep_time_minutes >= 5 and prep_time_minutes <= 240),
   plan_type text not null default 'basic' check (plan_type in ('basic', 'pro')),
   subscription_active boolean not null default false,
   subscription_end_date date,
@@ -238,6 +243,23 @@ begin
     raise exception 'Restaurant not found';
   end if;
 
+  if not v_restaurant.is_open then
+    raise exception 'This restaurant is currently closed and not accepting orders';
+  end if;
+
+  if not v_restaurant.subscription_active
+     or (v_restaurant.subscription_end_date is not null and v_restaurant.subscription_end_date < current_date) then
+    raise exception 'Online ordering is temporarily paused for this restaurant';
+  end if;
+
+  if new.order_type = 'dine_in' and not v_restaurant.enable_dine_in then
+    raise exception 'Dine-in ordering is currently disabled for this restaurant';
+  elsif new.order_type = 'takeaway' and not v_restaurant.enable_takeaway then
+    raise exception 'Takeaway ordering is currently disabled for this restaurant';
+  elsif new.order_type = 'delivery' and not v_restaurant.enable_delivery then
+    raise exception 'Delivery ordering is currently disabled for this restaurant';
+  end if;
+
   -- Generate short unique order number if omitted
   if new.order_number is null or btrim(new.order_number) = '' then
     v_suffix := upper(substr(encode(gen_random_bytes(3), 'hex'), 1, 5));
@@ -384,6 +406,23 @@ begin
 
   if not found then
     raise exception 'Restaurant not found';
+  end if;
+
+  if not v_restaurant.is_open then
+    raise exception 'This restaurant is currently closed and not accepting orders';
+  end if;
+
+  if not v_restaurant.subscription_active
+     or (v_restaurant.subscription_end_date is not null and v_restaurant.subscription_end_date < current_date) then
+    raise exception 'Online ordering is temporarily paused for this restaurant';
+  end if;
+
+  if new.order_type = 'dine_in' and not v_restaurant.enable_dine_in then
+    raise exception 'Dine-in ordering is currently disabled for this restaurant';
+  elsif new.order_type = 'takeaway' and not v_restaurant.enable_takeaway then
+    raise exception 'Takeaway ordering is currently disabled for this restaurant';
+  elsif new.order_type = 'delivery' and not v_restaurant.enable_delivery then
+    raise exception 'Delivery ordering is currently disabled for this restaurant';
   end if;
 
   return v_updated;

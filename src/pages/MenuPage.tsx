@@ -97,12 +97,12 @@ export function MenuPage() {
     };
   }, [slug]);
 
-  // Real-time menu stock availability sync
+  // Real-time menu stock availability & restaurant Open/Closed sync
   useEffect(() => {
     if (!restaurant?.id) return;
 
     const channel = supabase
-      .channel(`menu_items:${restaurant.id}`)
+      .channel(`menu_live:${restaurant.id}`)
       .on(
         'postgres_changes',
         {
@@ -121,6 +121,18 @@ export function MenuPage() {
             const oldId = (payload.old as { id?: string }).id;
             setMenuItems((prev) => prev.filter((m) => m.id !== oldId));
           }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'restaurants',
+          filter: `id=eq.${restaurant.id}`,
+        },
+        (payload) => {
+          setRestaurant(payload.new as Restaurant);
         }
       )
       .subscribe();
@@ -208,6 +220,10 @@ export function MenuPage() {
   }
 
   const symbol = restaurant.currency_symbol || '₹';
+  const isKitchenOpen = restaurant.is_open !== false;
+  const allowDineIn = restaurant.enable_dine_in !== false;
+  const allowTakeaway = restaurant.enable_takeaway !== false;
+  const allowDelivery = restaurant.enable_delivery !== false;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-28">
@@ -220,22 +236,38 @@ export function MenuPage() {
                 <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 truncate">
                   {restaurant.name}
                 </h1>
-                {tableFromQuery && (
+                {!isKitchenOpen && (
+                  <Badge tone="rose" className="font-bold">
+                    ● CLOSED
+                  </Badge>
+                )}
+                {isKitchenOpen && tableFromQuery && allowDineIn && (
                   <Badge tone="orange" className="font-bold">
                     <UtensilsCrossed className="h-3 w-3" /> Table #{tableFromQuery}
                   </Badge>
                 )}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-500">
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="h-3 w-3 text-orange-500" /> Dine-in ({restaurant.allowed_radius_meters}m)
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="h-3 w-3 text-sky-500" /> Takeaway
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Bike className="h-3 w-3 text-violet-500" /> Delivery ({formatCurrency(restaurant.delivery_charge, symbol)})
-                </span>
+                {allowDineIn && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3 w-3 text-orange-500" /> Dine-in ({restaurant.allowed_radius_meters}m)
+                  </span>
+                )}
+                {allowTakeaway && (
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="h-3 w-3 text-sky-500" /> Takeaway
+                  </span>
+                )}
+                {allowDelivery && (
+                  <span className="inline-flex items-center gap-1">
+                    <Bike className="h-3 w-3 text-violet-500" /> Delivery ({formatCurrency(restaurant.delivery_charge, symbol)})
+                  </span>
+                )}
+                {restaurant.prep_time_minutes ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                    ~{restaurant.prep_time_minutes} min
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -308,7 +340,17 @@ export function MenuPage() {
       </header>
 
       {/* Menu Grid */}
-      <main className="mx-auto max-w-3xl px-4 py-5">
+      <main className="mx-auto max-w-3xl px-4 py-5 space-y-4">
+        {!isKitchenOpen && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center">
+            <p className="text-sm font-extrabold text-rose-800">
+              {restaurant.name} is currently closed
+            </p>
+            <p className="mt-0.5 text-xs text-rose-700">
+              You can browse the menu now, and ordering will reopen as soon as the kitchen turns back ON.
+            </p>
+          </div>
+        )}
         {filteredItems.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
             <Sparkles className="mx-auto h-8 w-8 text-slate-300" />
@@ -328,9 +370,9 @@ export function MenuPage() {
               return (
                 <article
                   key={item.id}
-                  onClick={() => item.is_available && setSelectedDish(item)}
+                  onClick={() => isKitchenOpen && item.is_available && setSelectedDish(item)}
                   className={`group flex gap-3 rounded-2xl border bg-white p-3 transition-all ${
-                    item.is_available
+                    isKitchenOpen && item.is_available
                       ? 'border-slate-200 hover:border-orange-300 hover:shadow-md cursor-pointer'
                       : 'border-slate-200 opacity-60 grayscale-[0.4]'
                   }`}
@@ -384,7 +426,11 @@ export function MenuPage() {
                         {formatCurrency(item.price, symbol)}
                       </span>
 
-                      {item.is_available ? (
+                      {!isKitchenOpen ? (
+                        <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600">
+                          Closed
+                        </span>
+                      ) : item.is_available ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -415,7 +461,7 @@ export function MenuPage() {
       </main>
 
       {/* Floating Mobile-First Cart Bar */}
-      {itemCount > 0 && (
+      {itemCount > 0 && isKitchenOpen && (
         <div className="fixed inset-x-0 bottom-0 z-30 p-3 sm:p-4 pointer-events-none">
           <div className="mx-auto max-w-3xl pointer-events-auto">
             <button

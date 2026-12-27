@@ -16,6 +16,11 @@ export interface Restaurant {
   whatsapp_template: string;
   order_whatsapp_number: string;
   order_mode: OrderMode;
+  is_open: boolean;
+  enable_dine_in: boolean;
+  enable_takeaway: boolean;
+  enable_delivery: boolean;
+  prep_time_minutes: number;
   plan_type: PlanType;
   subscription_active: boolean;
   subscription_end_date: string | null;

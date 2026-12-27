@@ -130,6 +130,11 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
   const submitOrder = async (channel: 'kds' | 'whatsapp') => {
     setFormError(null);
 
+    if (restaurant.is_open === false) {
+      setFormError('This restaurant is currently closed and not accepting orders.');
+      return;
+    }
+
     if (items.length === 0) {
       setFormError('Your cart is empty.');
       return;
@@ -249,10 +254,28 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
   };
 
   const tabs: Array<{ id: OrderType; label: string; icon: typeof UtensilsCrossed }> = [
-    { id: 'dine_in', label: 'Dine-in', icon: UtensilsCrossed },
-    { id: 'takeaway', label: 'Takeaway', icon: ShoppingBag },
-    { id: 'delivery', label: 'Delivery', icon: Bike },
+    ...(restaurant.enable_dine_in !== false
+      ? [{ id: 'dine_in' as OrderType, label: 'Dine-in', icon: UtensilsCrossed }]
+      : []),
+    ...(restaurant.enable_takeaway !== false
+      ? [{ id: 'takeaway' as OrderType, label: 'Takeaway', icon: ShoppingBag }]
+      : []),
+    ...(restaurant.enable_delivery !== false
+      ? [{ id: 'delivery' as OrderType, label: 'Delivery', icon: Bike }]
+      : []),
   ];
+
+  // Auto-select first enabled order type if current one is disabled by the restaurant
+  useEffect(() => {
+    if (tabs.length > 0 && !tabs.some((t) => t.id === orderType)) {
+      setOrderType(tabs[0].id);
+    }
+  }, [
+    restaurant.enable_dine_in,
+    restaurant.enable_takeaway,
+    restaurant.enable_delivery,
+    orderType,
+  ]);
 
   return (
     <Modal
@@ -346,7 +369,15 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
                 Select Order Type
               </p>
-              <div className="grid grid-cols-3 gap-2">
+              <div
+                className={`grid gap-2 ${
+                  tabs.length === 1
+                    ? 'grid-cols-1'
+                    : tabs.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-3'
+                }`}
+              >
                 {tabs.map((tab) => {
                   const Icon = tab.icon;
                   const active = orderType === tab.id;
