@@ -17,6 +17,7 @@ import {
   MessageCircle,
   CreditCard,
   Smartphone,
+  Tag,
 } from 'lucide-react';
 import type { OrderItem, OrderType, PaymentMethod, Restaurant } from '../types/database';
 import { Modal } from './ui/Modal';
@@ -54,6 +55,12 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
   const [orderNotes, setOrderNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [paymentUtr, setPaymentUtr] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(
+    null
+  );
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponMsg, setCouponMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const restaurantUpiId = (restaurant.upi_id ?? '').trim();
   const hasRestaurantUpi = restaurantUpiId.length > 0;
@@ -93,8 +100,49 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
     !Number.isNaN(Number(restaurant.longitude));
 
   const deliveryFee = orderType === 'delivery' ? Number(restaurant.delivery_charge || 0) : 0;
-  const grandTotal = subtotal + deliveryFee;
+  const discountAmount = appliedCoupon ? Math.min(subtotal, appliedCoupon.discount) : 0;
+  const grandTotal = Math.max(0, subtotal - discountAmount) + deliveryFee;
   const symbol = restaurant.currency_symbol || '₹';
+
+  // Reset coupon if cart subtotal changes so discount stays accurate
+  useEffect(() => {
+    if (appliedCoupon && subtotal === 0) {
+      setAppliedCoupon(null);
+      setCouponMsg(null);
+    }
+  }, [subtotal, appliedCoupon]);
+
+  const applyCoupon = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setCouponLoading(true);
+    setCouponMsg(null);
+    try {
+      const { data, error } = await supabase.rpc('validate_coupon', {
+        p_restaurant_id: restaurant.id,
+        p_code: code,
+        p_subtotal: subtotal,
+      });
+      if (error) {
+        setCouponMsg({ type: 'err', text: error.message });
+        setAppliedCoupon(null);
+      } else {
+        const row = Array.isArray(data) ? data[0] : data;
+        if (row?.valid) {
+          setAppliedCoupon({ code: row.code, discount: Number(row.discount_amount) || 0 });
+          setCouponMsg({
+            type: 'ok',
+            text: `Saved ${formatCurrency(Number(row.discount_amount) || 0, symbol)} with ${row.code}!`,
+          });
+        } else {
+          setAppliedCoupon(null);
+          setCouponMsg({ type: 'err', text: row?.message ?? 'Invalid coupon code.' });
+        }
+      }
+    } finally {
+      setCouponLoading(false);
+    }
+  };
 
   const verifyLocation = async () => {
     setGeoState('checking');
@@ -212,6 +260,8 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
         customer_lng: orderType === 'dine_in' ? coords?.longitude ?? null : null,
         items: orderItems,
         subtotal,
+        coupon_code: appliedCoupon?.code ?? null,
+        discount_amount: discountAmount,
         delivery_fee: deliveryFee,
         total_amount: grandTotal,
         notes: orderNotes.trim() || null,
@@ -241,6 +291,8 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
           notes: orderNotes.trim() || null,
           items: orderItems,
           subtotal,
+          discountAmount,
+          couponCode: appliedCoupon?.code ?? null,
           deliveryFee,
           totalAmount: grandTotal,
           currencySymbol: symbol,
@@ -664,6 +716,55 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
               </div>
             )}
 
+            {/* Coupon Code Box */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                <Tag className="h-3.5 w-3.5 text-orange-600" /> Have a Coupon Code?
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. FIRST15"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs uppercase focus:border-orange-500 focus:outline-none"
+                />
+                {appliedCoupon ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setAppliedCoupon(null);
+                      setCouponInput('');
+                      setCouponMsg(null);
+                    }}
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="dark"
+                    size="sm"
+                    loading={couponLoading}
+                    onClick={() => void applyCoupon()}
+                  >
+                    Apply
+                  </Button>
+                )}
+              </div>
+              {couponMsg && (
+                <p
+                  className={`text-[11px] font-semibold ${
+                    couponMsg.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {couponMsg.text}
+                </p>
+              )}
+            </div>
+
             {formError && (
               <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
@@ -679,6 +780,12 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
                 <span>Subtotal</span>
                 <span>{formatCurrency(subtotal, symbol)}</span>
               </div>
+              {discountAmount > 0 && (
+                <div className="flex justify-between font-semibold text-emerald-700">
+                  <span>Discount ({appliedCoupon?.code})</span>
+                  <span>-{formatCurrency(discountAmount, symbol)}</span>
+                </div>
+              )}
               {orderType === 'delivery' && (
                 <div className="flex justify-between text-slate-600">
                   <span>Delivery Charge</span>

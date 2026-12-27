@@ -28,13 +28,18 @@ import {
   Upload,
   Loader2,
   X,
+  Tag,
+  Printer,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { compressAndUploadMenuImage } from '../lib/imageUpload';
+import { printOrderReceipt } from '../lib/print';
 import { useAuth } from '../contexts/AuthContext';
 import type {
   AddOnOption,
+  Coupon,
   CustomerSummary,
+  DiscountType,
   MenuItem,
   Order,
   OrderStatus,
@@ -58,7 +63,7 @@ import { Spinner } from '../components/ui/Spinner';
 import { ProLockOverlay } from '../components/ProLockOverlay';
 import { RestaurantQRModal } from '../components/RestaurantQRModal';
 
-type AdminTab = 'overview' | 'menu' | 'crm' | 'settings';
+type AdminTab = 'overview' | 'menu' | 'coupons' | 'crm' | 'settings';
 
 interface MenuFormState {
   id?: string;
@@ -114,6 +119,16 @@ export function AdminPage() {
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [couponForm, setCouponForm] = useState({
+    code: '',
+    discount_type: 'percent' as DiscountType,
+    discount_value: '15',
+    min_order_amount: '0',
+    max_discount: '',
+    expires_at: '',
+  });
+  const [savingCoupon, setSavingCoupon] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
@@ -244,7 +259,7 @@ export function AdminPage() {
       prep_time_minutes: String(r.prep_time_minutes ?? 25),
     });
 
-    const [ordersRes, menuRes] = await Promise.all([
+    const [ordersRes, menuRes, couponsRes] = await Promise.all([
       supabase
         .from('orders')
         .select('*')
@@ -258,10 +273,16 @@ export function AdminPage() {
         .order('sort_order', { ascending: true })
         .order('category', { ascending: true })
         .order('name', { ascending: true }),
+      supabase
+        .from('coupons')
+        .select('*')
+        .eq('restaurant_id', r.id)
+        .order('created_at', { ascending: false }),
     ]);
 
     if (ordersRes.data) setOrders(ordersRes.data as Order[]);
     if (menuRes.data) setMenuItems(menuRes.data as MenuItem[]);
+    if (couponsRes.data) setCoupons(couponsRes.data as Coupon[]);
 
     setLoading(false);
   }, [slug]);
@@ -387,6 +408,8 @@ export function AdminPage() {
         'Landmark',
         'Items',
         'Subtotal',
+        'Coupon',
+        'Discount',
         'Delivery Fee',
         'Total Amount',
         'Payment Method',
@@ -405,6 +428,8 @@ export function AdminPage() {
         o.landmark ?? '',
         (o.items ?? []).map((i) => `${i.quantity}x ${i.name}`).join('; '),
         o.subtotal,
+        o.coupon_code ?? '',
+        o.discount_amount ?? 0,
         o.delivery_fee,
         o.total_amount,
         o.payment_method ?? 'cod',
@@ -600,6 +625,76 @@ export function AdminPage() {
     }
   };
 
+  const createCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restaurant) return;
+    const code = couponForm.code.trim().toUpperCase();
+    if (code.length < 2) {
+      showToast('err', 'Coupon code must be at least 2 characters.');
+      return;
+    }
+    setSavingCoupon(true);
+    const { data, error: err } = await supabase
+      .from('coupons')
+      .insert({
+        restaurant_id: restaurant.id,
+        code,
+        discount_type: couponForm.discount_type,
+        discount_value: Math.max(1, Number(couponForm.discount_value) || 0),
+        min_order_amount: Math.max(0, Number(couponForm.min_order_amount) || 0),
+        max_discount:
+          couponForm.max_discount.trim() === ''
+            ? null
+            : Math.max(1, Number(couponForm.max_discount) || 0),
+        expires_at: couponForm.expires_at || null,
+        is_active: true,
+      })
+      .select('*')
+      .single();
+
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setCoupons((prev) => [data as Coupon, ...prev]);
+      setCouponForm({
+        code: '',
+        discount_type: 'percent',
+        discount_value: '15',
+        min_order_amount: '0',
+        max_discount: '',
+        expires_at: '',
+      });
+      showToast('ok', `Coupon ${code} created!`);
+    }
+    setSavingCoupon(false);
+  };
+
+  const toggleCouponActive = async (coupon: Coupon) => {
+    const next = !coupon.is_active;
+    const { data, error: err } = await supabase
+      .from('coupons')
+      .update({ is_active: next })
+      .eq('id', coupon.id)
+      .select('*')
+      .single();
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setCoupons((prev) => prev.map((c) => (c.id === coupon.id ? (data as Coupon) : c)));
+    }
+  };
+
+  const deleteCoupon = async (coupon: Coupon) => {
+    if (!window.confirm(`Delete coupon "${coupon.code}"?`)) return;
+    const { error: err } = await supabase.from('coupons').delete().eq('id', coupon.id);
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setCoupons((prev) => prev.filter((c) => c.id !== coupon.id));
+      showToast('ok', `Deleted coupon ${coupon.code}.`);
+    }
+  };
+
   const toggleRestaurantOpen = async () => {
     if (!restaurant) return;
     setTogglingOpen(true);
@@ -754,6 +849,7 @@ export function AdminPage() {
   const navTabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; pro?: boolean }> = [
     { id: 'overview', label: 'Overview & Orders', icon: LayoutDashboard },
     { id: 'menu', label: 'Menu CRUD', icon: UtensilsCrossed },
+    { id: 'coupons', label: 'Coupons', icon: Tag },
     { id: 'crm', label: 'Repeat Customers CRM', icon: Users, pro: true },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -1095,6 +1191,7 @@ export function AdminPage() {
                         <th className="px-4 py-3">Total</th>
                         <th className="px-4 py-3">Payment</th>
                         <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3 text-right">Print</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1135,6 +1232,11 @@ export function AdminPage() {
                           </td>
                           <td className="px-4 py-3 font-bold text-slate-900">
                             {formatCurrency(order.total_amount, symbol)}
+                            {Number(order.discount_amount) > 0 && order.coupon_code && (
+                              <p className="text-[10px] font-semibold text-emerald-700">
+                                {order.coupon_code} (-{formatCurrency(order.discount_amount, symbol)})
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <button
@@ -1169,6 +1271,26 @@ export function AdminPage() {
                               <option value="ready">Ready</option>
                               <option value="served">Served</option>
                             </select>
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => printOrderReceipt(restaurant, order, 'kot')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                title="Print Kitchen Order Ticket"
+                              >
+                                <Printer className="h-3 w-3" /> KOT
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => printOrderReceipt(restaurant, order, 'bill')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100 cursor-pointer"
+                                title="Print Customer Bill"
+                              >
+                                <Printer className="h-3 w-3" /> Bill
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1299,6 +1421,198 @@ export function AdminPage() {
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================= COUPONS ================= */}
+        {tab === 'coupons' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={(e) => void createCoupon(e)}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+            >
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Create Discount Coupon</h2>
+                <p className="text-xs text-slate-500">
+                  Share promo codes like <code>FIRST15</code> or <code>WELCOME50</code> in your WhatsApp CRM offers!
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <div className="lg:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Coupon Code *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={couponForm.code}
+                    onChange={(e) =>
+                      setCouponForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))
+                    }
+                    placeholder="FIRST15"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm uppercase focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Type</label>
+                  <select
+                    value={couponForm.discount_type}
+                    onChange={(e) =>
+                      setCouponForm((f) => ({
+                        ...f,
+                        discount_type: e.target.value as DiscountType,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold focus:border-orange-500 focus:outline-none"
+                  >
+                    <option value="percent">% Percent</option>
+                    <option value="fixed">{symbol} Flat Off</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Value {couponForm.discount_type === 'percent' ? '(%)' : `(${symbol})`} *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={couponForm.discount_value}
+                    onChange={(e) =>
+                      setCouponForm((f) => ({ ...f, discount_value: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Min Order ({symbol})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={couponForm.min_order_amount}
+                    onChange={(e) =>
+                      setCouponForm((f) => ({ ...f, min_order_amount: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Max Off ({symbol})
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={couponForm.max_discount}
+                    onChange={(e) =>
+                      setCouponForm((f) => ({ ...f, max_discount: e.target.value }))
+                    }
+                    placeholder="Optional"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Expiry Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={couponForm.expires_at}
+                    onChange={(e) =>
+                      setCouponForm((f) => ({ ...f, expires_at: e.target.value }))
+                    }
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+                <Button type="submit" variant="primary" loading={savingCoupon}>
+                  <Plus className="h-4 w-4" /> Create Coupon
+                </Button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              <div className="border-b border-slate-200 px-5 py-4">
+                <h2 className="text-base font-bold text-slate-900">
+                  Your Coupons ({coupons.length})
+                </h2>
+              </div>
+              {coupons.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-500">
+                  No coupons yet. Create your first promo code above!
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Code</th>
+                        <th className="px-4 py-3">Discount</th>
+                        <th className="px-4 py-3">Min Order</th>
+                        <th className="px-4 py-3">Used</th>
+                        <th className="px-4 py-3">Expiry</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3 text-right">Delete</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {coupons.map((c) => (
+                        <tr key={c.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-mono text-sm font-extrabold text-orange-600">
+                            {c.code}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">
+                            {c.discount_type === 'percent'
+                              ? `${c.discount_value}% OFF`
+                              : `${formatCurrency(c.discount_value, symbol)} OFF`}
+                            {c.max_discount ? (
+                              <span className="ml-1 text-[11px] font-medium text-slate-500">
+                                (max {formatCurrency(c.max_discount, symbol)})
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-600">
+                            {Number(c.min_order_amount) > 0
+                              ? formatCurrency(c.min_order_amount, symbol)
+                              : 'None'}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">{c.used_count}×</td>
+                          <td className="px-4 py-3 text-xs text-slate-500">
+                            {formatDateOnly(c.expires_at)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() => void toggleCouponActive(c)}
+                              className={`rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer ${
+                                c.is_active
+                                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                  : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200'
+                              }`}
+                            >
+                              {c.is_active ? '● Active' : '○ Off'}
+                            </button>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-rose-600 hover:bg-rose-50"
+                              onClick={() => void deleteCoupon(c)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

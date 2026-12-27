@@ -51,6 +51,8 @@ export interface OrderWhatsAppPayload {
   notes?: string | null;
   items: OrderItem[];
   subtotal: number;
+  discountAmount?: number;
+  couponCode?: string | null;
   deliveryFee: number;
   totalAmount: number;
   currencySymbol?: string;
@@ -103,6 +105,11 @@ export function buildOrderWhatsAppUrl(
   }
 
   lines.push('', `Subtotal: ${formatCurrency(payload.subtotal, sym)}`);
+  if (payload.discountAmount && payload.discountAmount > 0) {
+    lines.push(
+      `Discount${payload.couponCode ? ` (${payload.couponCode})` : ''}: -${formatCurrency(payload.discountAmount, sym)}`
+    );
+  }
   if (payload.deliveryFee > 0) {
     lines.push(`Delivery Fee: ${formatCurrency(payload.deliveryFee, sym)}`);
   }

@@ -40,6 +40,8 @@ interface TrackedOrder {
   landmark: string | null;
   items: OrderItem[];
   subtotal: number;
+  discount_amount: number;
+  coupon_code: string | null;
   delivery_fee: number;
   total_amount: number;
   notes: string | null;
@@ -428,6 +430,12 @@ export function TrackOrderPage() {
               <span>Subtotal</span>
               <span>{formatCurrency(order.subtotal, symbol)}</span>
             </div>
+            {Number(order.discount_amount) > 0 && (
+              <div className="flex justify-between font-semibold text-emerald-700">
+                <span>Discount {order.coupon_code ? `(${order.coupon_code})` : ''}</span>
+                <span>-{formatCurrency(order.discount_amount, symbol)}</span>
+              </div>
+            )}
             {Number(order.delivery_fee) > 0 && (
               <div className="flex justify-between text-slate-600">
                 <span>Delivery Fee</span>
@@ -454,6 +462,8 @@ export function TrackOrderPage() {
                   notes: order.notes,
                   items: order.items ?? [],
                   subtotal: Number(order.subtotal),
+                  discountAmount: Number(order.discount_amount),
+                  couponCode: order.coupon_code,
                   deliveryFee: Number(order.delivery_fee),
                   totalAmount: Number(order.total_amount),
                   currencySymbol: symbol,

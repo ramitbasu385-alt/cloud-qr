@@ -92,6 +92,8 @@ export interface Order {
   customer_lng: number | null;
   items: OrderItem[];
   subtotal: number;
+  discount_amount: number;
+  coupon_code: string | null;
   delivery_fee: number;
   total_amount: number;
   notes: string | null;
@@ -150,4 +152,20 @@ export interface PaymentRequest {
     name: string;
     slug: string;
   } | null;
+}
+
+export type DiscountType = 'percent' | 'fixed';
+
+export interface Coupon {
+  id: string;
+  restaurant_id: string;
+  code: string;
+  discount_type: DiscountType;
+  discount_value: number;
+  min_order_amount: number;
+  max_discount: number | null;
+  is_active: boolean;
+  expires_at: string | null;
+  used_count: number;
+  created_at: string;
 }

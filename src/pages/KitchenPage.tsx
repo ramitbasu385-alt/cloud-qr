@@ -17,12 +17,14 @@ import {
   MapPin,
   ShieldAlert,
   LogOut,
+  Printer,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import type { Order, OrderStatus, OrderType, Restaurant } from '../types/database';
 import { elapsedMinutes, formatCurrency, formatElapsed } from '../lib/format';
 import { playNewOrderChime, unlockKitchenAudio } from '../lib/audio';
+import { printOrderReceipt } from '../lib/print';
 import { Spinner } from '../components/ui/Spinner';
 
 type FilterTab = 'all' | OrderType;
@@ -632,9 +634,19 @@ export function KitchenPage() {
                         {order.payment_status === 'paid' ? '✓ PAID' : 'UNPAID'} ·{' '}
                         {(order.payment_method || 'cod').toUpperCase()}
                       </button>
-                      <span className="font-bold text-slate-200">
-                        {formatCurrency(order.total_amount, symbol)}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => printOrderReceipt(restaurant, order, 'kot')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700 cursor-pointer"
+                          title="Print Kitchen Order Ticket (KOT)"
+                        >
+                          <Printer className="h-3 w-3" /> KOT
+                        </button>
+                        <span className="font-bold text-slate-200">
+                          {formatCurrency(order.total_amount, symbol)}
+                        </span>
+                      </div>
                     </div>
                     {order.payment_utr && (
                       <p className="font-mono text-[10px] text-slate-400 truncate">
