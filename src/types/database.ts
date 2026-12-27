@@ -53,6 +53,7 @@ export interface MenuItem {
   image_url: string;
   is_available: boolean;
   is_veg: boolean;
+  stock_quantity: number | null;
   sort_order: number;
   customization_options: CustomizationOptions;
   created_at: string;

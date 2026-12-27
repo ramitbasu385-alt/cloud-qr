@@ -85,6 +85,7 @@ create table if not exists public.menu_items (
   image_url text not null default '',
   is_available boolean not null default true,
   is_veg boolean not null default true,
+  stock_quantity integer check (stock_quantity is null or stock_quantity >= 0),
   sort_order integer not null default 0,
   customization_options jsonb not null default '{
     "add_ons": [],
@@ -239,6 +240,11 @@ declare
   v_restaurant public.restaurants%rowtype;
   v_distance double precision;
   v_suffix text;
+  v_elem jsonb;
+  v_item public.menu_items%rowtype;
+  v_qty integer;
+  v_item_id uuid;
+  v_new_stock integer;
 begin
   select * into v_restaurant
   from public.restaurants
@@ -263,6 +269,48 @@ begin
     raise exception 'Takeaway ordering is currently disabled for this restaurant';
   elsif new.order_type = 'delivery' and not v_restaurant.enable_delivery then
     raise exception 'Delivery ordering is currently disabled for this restaurant';
+  end if;
+
+  if jsonb_typeof(new.items) = 'array' then
+    for v_elem in select * from jsonb_array_elements(new.items)
+    loop
+      v_qty := greatest(1, coalesce((v_elem ->> 'quantity')::integer, 1));
+      begin
+        v_item_id := (v_elem ->> 'menu_item_id')::uuid;
+      exception when others then
+        v_item_id := null;
+      end;
+
+      if v_item_id is not null then
+        select * into v_item
+        from public.menu_items
+        where id = v_item_id
+          and restaurant_id = new.restaurant_id
+        for update;
+
+        if found then
+          if not v_item.is_available then
+            raise exception '"%" is currently sold out', v_item.name;
+          end if;
+
+          if v_item.stock_quantity is not null then
+            if v_qty > v_item.stock_quantity then
+              if v_item.stock_quantity <= 0 then
+                raise exception '"%" is sold out', v_item.name;
+              else
+                raise exception 'Only % left for "%"', v_item.stock_quantity, v_item.name;
+              end if;
+            end if;
+
+            v_new_stock := v_item.stock_quantity - v_qty;
+            update public.menu_items
+            set stock_quantity = v_new_stock,
+                is_available = case when v_new_stock <= 0 then false else is_available end
+            where id = v_item.id;
+          end if;
+        end if;
+      end if;
+    end loop;
   end if;
 
   -- Generate short unique order number if omitted
@@ -437,6 +485,48 @@ begin
     raise exception 'Takeaway ordering is currently disabled for this restaurant';
   elsif new.order_type = 'delivery' and not v_restaurant.enable_delivery then
     raise exception 'Delivery ordering is currently disabled for this restaurant';
+  end if;
+
+  if jsonb_typeof(new.items) = 'array' then
+    for v_elem in select * from jsonb_array_elements(new.items)
+    loop
+      v_qty := greatest(1, coalesce((v_elem ->> 'quantity')::integer, 1));
+      begin
+        v_item_id := (v_elem ->> 'menu_item_id')::uuid;
+      exception when others then
+        v_item_id := null;
+      end;
+
+      if v_item_id is not null then
+        select * into v_item
+        from public.menu_items
+        where id = v_item_id
+          and restaurant_id = new.restaurant_id
+        for update;
+
+        if found then
+          if not v_item.is_available then
+            raise exception '"%" is currently sold out', v_item.name;
+          end if;
+
+          if v_item.stock_quantity is not null then
+            if v_qty > v_item.stock_quantity then
+              if v_item.stock_quantity <= 0 then
+                raise exception '"%" is sold out', v_item.name;
+              else
+                raise exception 'Only % left for "%"', v_item.stock_quantity, v_item.name;
+              end if;
+            end if;
+
+            v_new_stock := v_item.stock_quantity - v_qty;
+            update public.menu_items
+            set stock_quantity = v_new_stock,
+                is_available = case when v_new_stock <= 0 then false else is_available end
+            where id = v_item.id;
+          end if;
+        end if;
+      end if;
+    end loop;
   end if;
 
   return v_updated;

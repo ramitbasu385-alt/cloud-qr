@@ -422,9 +422,20 @@ export function MenuPage() {
                     </div>
 
                     <div className="mt-2.5 flex items-center justify-between gap-2">
-                      <span className="text-sm font-extrabold text-slate-900">
-                        {formatCurrency(item.price, symbol)}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-extrabold text-slate-900">
+                          {formatCurrency(item.price, symbol)}
+                        </span>
+                        {item.is_available &&
+                          item.stock_quantity !== null &&
+                          item.stock_quantity !== undefined &&
+                          item.stock_quantity > 0 &&
+                          item.stock_quantity <= 5 && (
+                            <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                              Only {item.stock_quantity} left
+                            </span>
+                          )}
+                      </div>
 
                       {!isKitchenOpen ? (
                         <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600">

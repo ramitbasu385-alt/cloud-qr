@@ -65,6 +65,7 @@ interface MenuFormState {
   image_url: string;
   is_available: boolean;
   is_veg: boolean;
+  stock_quantity_text: string; // "" = Unlimited, or integer >= 0
   add_ons_text: string; // "Extra Cheese:50, Garlic Dip:30"
   removables_text: string; // "Onions, Coriander"
   spice_levels_text: string; // "Mild, Medium, Hot, Extra Hot"
@@ -78,6 +79,7 @@ const emptyMenuForm: MenuFormState = {
   image_url: '',
   is_available: true,
   is_veg: true,
+  stock_quantity_text: '',
   add_ons_text: '',
   removables_text: 'Onions, Coriander',
   spice_levels_text: 'Mild, Medium, Hot, Extra Hot',
@@ -423,6 +425,10 @@ export function AdminPage() {
       image_url: item.image_url,
       is_available: item.is_available,
       is_veg: item.is_veg,
+      stock_quantity_text:
+        item.stock_quantity !== null && item.stock_quantity !== undefined
+          ? String(item.stock_quantity)
+          : '',
       add_ons_text: formatAddOns(item.customization_options?.add_ons),
       removables_text: (item.customization_options?.removable_ingredients ?? []).join(', '),
       spice_levels_text: (item.customization_options?.spice_levels ?? []).join(', '),
@@ -435,6 +441,11 @@ export function AdminPage() {
     if (!restaurant) return;
     setSavingMenu(true);
 
+    const parsedStock =
+      menuForm.stock_quantity_text.trim() === ''
+        ? null
+        : Math.max(0, Math.floor(Number(menuForm.stock_quantity_text) || 0));
+
     const payload = {
       restaurant_id: restaurant.id,
       name: menuForm.name.trim(),
@@ -442,8 +453,9 @@ export function AdminPage() {
       price: Math.max(0, Number(menuForm.price) || 0),
       description: menuForm.description.trim(),
       image_url: menuForm.image_url.trim(),
-      is_available: menuForm.is_available,
+      is_available: parsedStock === 0 ? false : menuForm.is_available,
       is_veg: menuForm.is_veg,
+      stock_quantity: parsedStock,
       customization_options: {
         add_ons: parseAddOns(menuForm.add_ons_text),
         removable_ingredients: menuForm.removables_text
@@ -502,6 +514,22 @@ export function AdminPage() {
     } else {
       setMenuItems((prev) => prev.map((m) => (m.id === item.id ? (data as MenuItem) : m)));
       showToast('ok', `${item.name} marked ${next ? 'In Stock' : 'Out of Stock'}.`);
+    }
+  };
+
+  const refillStock = async (item: MenuItem, delta: number) => {
+    const nextQty = Math.max(0, (item.stock_quantity ?? 0) + delta);
+    const { data, error: err } = await supabase
+      .from('menu_items')
+      .update({ stock_quantity: nextQty, is_available: nextQty > 0 })
+      .eq('id', item.id)
+      .select('*')
+      .single();
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setMenuItems((prev) => prev.map((m) => (m.id === item.id ? (data as MenuItem) : m)));
+      showToast('ok', `${item.name} restocked to ${nextQty} left!`);
     }
   };
 
@@ -1190,18 +1218,43 @@ export function AdminPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between border-t border-slate-100 pt-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void toggleStock(item)}
-                        className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
-                          item.is_available
-                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
-                            : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
-                        }`}
-                      >
-                        {item.is_available ? '● In Stock' : '○ Out of Stock'}
-                      </button>
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-3 gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => void toggleStock(item)}
+                          className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                            item.is_available
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                              : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
+                          }`}
+                        >
+                          {item.is_available ? '● In Stock' : '○ Out of Stock'}
+                        </button>
+                        {item.stock_quantity !== null && item.stock_quantity !== undefined && (
+                          <>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                item.stock_quantity <= 0
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : item.stock_quantity <= 5
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {item.stock_quantity <= 0 ? '0 left' : `${item.stock_quantity} left`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void refillStock(item, 5)}
+                              className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 ring-1 ring-orange-200 hover:bg-orange-100 cursor-pointer"
+                              title="Add 5 to daily stock"
+                            >
+                              +5
+                            </button>
+                          </>
+                        )}
+                      </div>
 
                       <div className="flex items-center gap-1">
                         <Button variant="ghost" size="sm" onClick={() => openEditMenu(item)}>
@@ -1717,6 +1770,22 @@ export function AdminPage() {
                 step="0.01"
                 value={menuForm.price}
                 onChange={(e) => setMenuForm((f) => ({ ...f, price: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Daily Stock Qty (blank = Unlimited)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={menuForm.stock_quantity_text}
+                onChange={(e) =>
+                  setMenuForm((f) => ({ ...f, stock_quantity_text: e.target.value }))
+                }
+                placeholder="e.g. 20 (auto SOLD OUT at 0)"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
               />
             </div>

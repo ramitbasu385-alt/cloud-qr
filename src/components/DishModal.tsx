@@ -55,6 +55,10 @@ export function DishModal({
   const addOnsTotal = selectedAddOns.reduce((sum, a) => sum + Number(a.price || 0), 0);
   const unitPrice = Number(item.price) + addOnsTotal;
   const lineTotal = unitPrice * quantity;
+  const maxQty =
+    item.stock_quantity !== null && item.stock_quantity !== undefined && item.stock_quantity > 0
+      ? item.stock_quantity
+      : 99;
 
   const handleAdd = () => {
     addItem({
@@ -121,6 +125,14 @@ export function DishModal({
             )}
             <p className="mt-2 text-base font-bold text-orange-600">
               {formatCurrency(item.price, currencySymbol)}
+              {item.stock_quantity !== null &&
+                item.stock_quantity !== undefined &&
+                item.stock_quantity > 0 &&
+                item.stock_quantity <= 5 && (
+                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                    Only {item.stock_quantity} left!
+                  </span>
+                )}
             </p>
           </div>
 
@@ -246,8 +258,9 @@ export function DishModal({
             <span className="w-8 text-center text-sm font-bold text-slate-900">{quantity}</span>
             <button
               type="button"
-              onClick={() => setQuantity((q) => q + 1)}
-              className="rounded-lg p-2 text-slate-700 hover:bg-white cursor-pointer"
+              onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
+              disabled={quantity >= maxQty}
+              className="rounded-lg p-2 text-slate-700 hover:bg-white disabled:opacity-40 cursor-pointer"
               aria-label="Increase quantity"
             >
               <Plus className="h-4 w-4" />
