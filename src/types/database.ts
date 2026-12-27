@@ -2,6 +2,8 @@ export type PlanType = 'basic' | 'pro';
 export type OrderMode = 'kds' | 'whatsapp' | 'both';
 export type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 export type OrderStatus = 'received' | 'preparing' | 'ready' | 'served';
+export type PaymentMethod = 'cod' | 'upi';
+export type PaymentStatus = 'unpaid' | 'paid';
 
 export interface Restaurant {
   id: string;
@@ -16,6 +18,8 @@ export interface Restaurant {
   whatsapp_template: string;
   order_whatsapp_number: string;
   order_mode: OrderMode;
+  upi_id: string;
+  upi_payee_name: string;
   is_open: boolean;
   enable_dine_in: boolean;
   enable_takeaway: boolean;
@@ -91,6 +95,9 @@ export interface Order {
   total_amount: number;
   notes: string | null;
   status: OrderStatus;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  payment_utr: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -256,6 +256,24 @@ export function KitchenPage() {
     setUpdatingId(null);
   };
 
+  const toggleOrderPaid = async (order: Order) => {
+    const nextStatus = order.payment_status === 'paid' ? 'unpaid' : 'paid';
+    setOrders((prev) =>
+      prev.map((o) => (o.id === order.id ? { ...o, payment_status: nextStatus } : o))
+    );
+    const { error: err } = await supabase
+      .from('orders')
+      .update({ payment_status: nextStatus })
+      .eq('id', order.id);
+    if (err) {
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id ? { ...o, payment_status: order.payment_status } : o
+        )
+      );
+    }
+  };
+
   const activeCounts = useMemo(() => {
     const base = showServed ? orders : orders.filter((o) => o.status !== 'served');
     return {
@@ -600,12 +618,29 @@ export function KitchenPage() {
 
                   {/* Ticket Action Footer */}
                   <div className="border-t border-slate-800 bg-slate-900 p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span>Total Bill</span>
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => void toggleOrderPaid(order)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                          order.payment_status === 'paid'
+                            ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                            : 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40 hover:bg-amber-500/30'
+                        }`}
+                        title="Tap to toggle Paid / Unpaid"
+                      >
+                        {order.payment_status === 'paid' ? '✓ PAID' : 'UNPAID'} ·{' '}
+                        {(order.payment_method || 'cod').toUpperCase()}
+                      </button>
                       <span className="font-bold text-slate-200">
                         {formatCurrency(order.total_amount, symbol)}
                       </span>
                     </div>
+                    {order.payment_utr && (
+                      <p className="font-mono text-[10px] text-slate-400 truncate">
+                        UTR: {order.payment_utr}
+                      </p>
+                    )}
 
                     {nextAction ? (
                       <button

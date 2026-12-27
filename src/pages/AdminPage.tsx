@@ -161,6 +161,8 @@ export function AdminPage() {
     whatsapp_template: '',
     order_whatsapp_number: '',
     order_mode: 'both' as 'kds' | 'whatsapp' | 'both',
+    upi_id: '',
+    upi_payee_name: '',
     is_open: true,
     enable_dine_in: true,
     enable_takeaway: true,
@@ -208,6 +210,8 @@ export function AdminPage() {
       whatsapp_template: r.whatsapp_template || '',
       order_whatsapp_number: r.order_whatsapp_number || '',
       order_mode: r.order_mode || 'both',
+      upi_id: r.upi_id || '',
+      upi_payee_name: r.upi_payee_name || '',
       is_open: r.is_open ?? true,
       enable_dine_in: r.enable_dine_in ?? true,
       enable_takeaway: r.enable_takeaway ?? true,
@@ -360,6 +364,9 @@ export function AdminPage() {
         'Subtotal',
         'Delivery Fee',
         'Total Amount',
+        'Payment Method',
+        'Payment Status',
+        'UTR',
         'Status',
       ],
       orders.map((o) => [
@@ -375,6 +382,9 @@ export function AdminPage() {
         o.subtotal,
         o.delivery_fee,
         o.total_amount,
+        o.payment_method ?? 'cod',
+        o.payment_status ?? 'unpaid',
+        o.payment_utr ?? '',
         o.status,
       ])
     );
@@ -518,6 +528,25 @@ export function AdminPage() {
     }
   };
 
+  const toggleOrderPaid = async (order: Order) => {
+    const nextStatus = order.payment_status === 'paid' ? 'unpaid' : 'paid';
+    const { error: err } = await supabase
+      .from('orders')
+      .update({ payment_status: nextStatus })
+      .eq('id', order.id);
+    if (err) {
+      showToast('err', err.message);
+    } else {
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, payment_status: nextStatus } : o))
+      );
+      showToast(
+        'ok',
+        `${order.order_number} marked as ${nextStatus.toUpperCase()}.`
+      );
+    }
+  };
+
   const toggleRestaurantOpen = async () => {
     if (!restaurant) return;
     setTogglingOpen(true);
@@ -575,6 +604,8 @@ export function AdminPage() {
         whatsapp_template: settingsForm.whatsapp_template,
         order_whatsapp_number: settingsForm.order_whatsapp_number.replace(/\D/g, ''),
         order_mode: settingsForm.order_mode,
+        upi_id: settingsForm.upi_id.trim(),
+        upi_payee_name: settingsForm.upi_payee_name.trim(),
         is_open: settingsForm.is_open,
         enable_dine_in: settingsForm.enable_dine_in,
         enable_takeaway: settingsForm.enable_takeaway,
@@ -1009,6 +1040,7 @@ export function AdminPage() {
                         <th className="px-4 py-3">Type</th>
                         <th className="px-4 py-3">Items</th>
                         <th className="px-4 py-3">Total</th>
+                        <th className="px-4 py-3">Payment</th>
                         <th className="px-4 py-3">Status</th>
                       </tr>
                     </thead>
@@ -1050,6 +1082,26 @@ export function AdminPage() {
                           </td>
                           <td className="px-4 py-3 font-bold text-slate-900">
                             {formatCurrency(order.total_amount, symbol)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() => void toggleOrderPaid(order)}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                                order.payment_status === 'paid'
+                                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
+                              }`}
+                              title="Click to toggle Paid / Unpaid"
+                            >
+                              {order.payment_status === 'paid' ? '✓ PAID' : 'UNPAID'} ·{' '}
+                              {(order.payment_method || 'cod').toUpperCase()}
+                            </button>
+                            {order.payment_utr && (
+                              <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+                                UTR: {order.payment_utr}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <select
@@ -1494,6 +1546,48 @@ export function AdminPage() {
                     }
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-center focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
                   />
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="h-4 w-4 text-indigo-600" />
+                  <p className="text-xs font-bold text-indigo-950">
+                    Direct Customer UPI QR Payments (0% Gateway Fee)
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Restaurant UPI ID
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.upi_id}
+                      onChange={(e) =>
+                        setSettingsForm((s) => ({ ...s, upi_id: e.target.value }))
+                      }
+                      placeholder="e.g. mycafe@okaxis or 9876543210@ybl"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Leave blank for Cash / Pay at Counter only. Customers pay straight to your bank!
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      UPI Payee Name (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.upi_payee_name}
+                      onChange={(e) =>
+                        setSettingsForm((s) => ({ ...s, upi_payee_name: e.target.value }))
+                      }
+                      placeholder={settingsForm.name || 'Restaurant Name'}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    />
+                  </div>
                 </div>
               </div>
 

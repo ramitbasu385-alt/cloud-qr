@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   MapPin,
   ShieldCheck,
@@ -14,8 +15,10 @@ import {
   CheckCircle2,
   AlertCircle,
   MessageCircle,
+  CreditCard,
+  Smartphone,
 } from 'lucide-react';
-import type { OrderItem, OrderType, Restaurant } from '../types/database';
+import type { OrderItem, OrderType, PaymentMethod, Restaurant } from '../types/database';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { useCart } from '../contexts/CartContext';
@@ -49,6 +52,12 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [landmark, setLandmark] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
+  const [paymentUtr, setPaymentUtr] = useState('');
+
+  const restaurantUpiId = (restaurant.upi_id ?? '').trim();
+  const hasRestaurantUpi = restaurantUpiId.length > 0;
+  const restaurantPayee = (restaurant.upi_payee_name || restaurant.name).trim();
 
   const [geoState, setGeoState] = useState<GeoState>('idle');
   const [geoMessage, setGeoMessage] = useState('');
@@ -207,6 +216,8 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
         total_amount: grandTotal,
         notes: orderNotes.trim() || null,
         status: 'received',
+        payment_method: hasRestaurantUpi ? paymentMethod : 'cod',
+        payment_utr: hasRestaurantUpi && paymentMethod === 'upi' ? paymentUtr.trim() || null : null,
       });
 
       if (error) {
@@ -570,6 +581,88 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
               />
             </div>
+
+            {/* Payment Method (Shown when restaurant configured its own UPI ID) */}
+            {hasRestaurantUpi && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                  <CreditCard className="h-4 w-4 text-indigo-600" /> Payment Method
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cod')}
+                    className={`rounded-xl border py-2.5 px-3 text-xs font-bold transition-all cursor-pointer ${
+                      paymentMethod === 'cod'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Cash / Counter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('upi')}
+                    className={`rounded-xl border py-2.5 px-3 text-xs font-bold transition-all cursor-pointer ${
+                      paymentMethod === 'upi'
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50'
+                    }`}
+                  >
+                    Pay via UPI QR
+                  </button>
+                </div>
+
+                {paymentMethod === 'upi' && (
+                  <div className="rounded-xl border border-indigo-200 bg-white p-3.5 space-y-3 text-center">
+                    <p className="text-[11px] font-semibold text-slate-700">
+                      Scan &amp; pay{' '}
+                      <span className="font-extrabold text-indigo-700">
+                        {formatCurrency(grandTotal, symbol)}
+                      </span>{' '}
+                      directly to {restaurantPayee}
+                    </p>
+                    <div className="inline-block rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs">
+                      <QRCodeSVG
+                        value={`upi://pay?pa=${encodeURIComponent(
+                          restaurantUpiId
+                        )}&pn=${encodeURIComponent(restaurantPayee)}&am=${encodeURIComponent(
+                          grandTotal.toFixed(2)
+                        )}&cu=INR&tn=${encodeURIComponent(`Order ${restaurant.slug}`)}`}
+                        size={148}
+                        level="H"
+                        includeMargin
+                      />
+                    </div>
+                    <div className="text-[11px] font-mono font-semibold text-slate-600">
+                      UPI: {restaurantUpiId}
+                    </div>
+                    <a
+                      href={`upi://pay?pa=${encodeURIComponent(
+                        restaurantUpiId
+                      )}&pn=${encodeURIComponent(restaurantPayee)}&am=${encodeURIComponent(
+                        grandTotal.toFixed(2)
+                      )}&cu=INR&tn=${encodeURIComponent(`Order ${restaurant.slug}`)}`}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 transition-colors"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" /> Open UPI App (GPay / PhonePe)
+                    </a>
+                    <div className="text-left">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        12-Digit UTR / Ref No. (Optional — helps faster verification)
+                      </label>
+                      <input
+                        type="text"
+                        value={paymentUtr}
+                        onChange={(e) => setPaymentUtr(e.target.value)}
+                        placeholder="e.g. 436128945612"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {formError && (
               <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">

@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   CheckCircle2,
   ChefHat,
@@ -12,9 +13,17 @@ import {
   Bike,
   Receipt,
   MessageCircle,
+  Smartphone,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { OrderItem, OrderStatus, OrderType, Restaurant } from '../types/database';
+import type {
+  OrderItem,
+  OrderStatus,
+  OrderType,
+  PaymentMethod,
+  PaymentStatus,
+  Restaurant,
+} from '../types/database';
 import { formatCurrency, formatDateTime } from '../lib/format';
 import { buildOrderWhatsAppUrl } from '../lib/whatsapp';
 import { Spinner } from '../components/ui/Spinner';
@@ -35,6 +44,9 @@ interface TrackedOrder {
   total_amount: number;
   notes: string | null;
   status: OrderStatus;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  payment_utr: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -319,7 +331,60 @@ export function TrackOrderPage() {
                 <span className="font-semibold text-slate-800">Note:</span> {order.notes}
               </p>
             )}
+            <div className="pt-1 flex items-center gap-2 flex-wrap">
+              <span className="font-semibold text-slate-800">Payment:</span>
+              {order.payment_status === 'paid' ? (
+                <Badge tone="emerald">
+                  <CheckCircle2 className="h-3 w-3" /> Paid ({(order.payment_method || 'cod').toUpperCase()})
+                </Badge>
+              ) : (
+                <Badge tone="amber">
+                  Unpaid ({(order.payment_method || 'cod').toUpperCase()})
+                </Badge>
+              )}
+              {order.payment_utr && (
+                <span className="font-mono text-[10px] text-slate-500">
+                  UTR: {order.payment_utr}
+                </span>
+              )}
+            </div>
           </div>
+
+          {order.payment_method === 'upi' &&
+            order.payment_status === 'unpaid' &&
+            restaurant.upi_id && (
+              <div className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-center space-y-2.5">
+                <p className="text-xs font-bold text-indigo-950">
+                  Complete your UPI payment of {formatCurrency(order.total_amount, symbol)}
+                </p>
+                <div className="inline-block rounded-xl bg-white p-2.5 border border-indigo-100 shadow-xs">
+                  <QRCodeSVG
+                    value={`upi://pay?pa=${encodeURIComponent(
+                      restaurant.upi_id
+                    )}&pn=${encodeURIComponent(
+                      restaurant.upi_payee_name || restaurant.name
+                    )}&am=${encodeURIComponent(
+                      Number(order.total_amount).toFixed(2)
+                    )}&cu=INR&tn=${encodeURIComponent(order.order_number)}`}
+                    size={140}
+                    level="H"
+                    includeMargin
+                  />
+                </div>
+                <a
+                  href={`upi://pay?pa=${encodeURIComponent(
+                    restaurant.upi_id
+                  )}&pn=${encodeURIComponent(
+                    restaurant.upi_payee_name || restaurant.name
+                  )}&am=${encodeURIComponent(
+                    Number(order.total_amount).toFixed(2)
+                  )}&cu=INR&tn=${encodeURIComponent(order.order_number)}`}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                >
+                  <Smartphone className="h-3.5 w-3.5" /> Open UPI App &amp; Pay
+                </a>
+              </div>
+            )}
         </div>
 
         {/* Itemized Receipt */}

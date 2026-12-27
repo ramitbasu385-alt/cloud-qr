@@ -55,6 +55,8 @@ create table if not exists public.restaurants (
   whatsapp_template text not null default 'Hi {name}, thank you for ordering from {restaurant}! Show this message on your next order for a special treat.',
   order_whatsapp_number text not null default '',
   order_mode text not null default 'both' check (order_mode in ('kds', 'whatsapp', 'both')),
+  upi_id text not null default '',
+  upi_payee_name text not null default '',
   is_open boolean not null default true,
   enable_dine_in boolean not null default true,
   enable_takeaway boolean not null default true,
@@ -116,6 +118,9 @@ create table if not exists public.orders (
   total_amount numeric(10, 2) not null check (total_amount >= 0),
   notes text,
   status text not null default 'received' check (status in ('received', 'preparing', 'ready', 'served')),
+  payment_method text not null default 'cod' check (payment_method in ('cod', 'upi')),
+  payment_status text not null default 'unpaid' check (payment_status in ('unpaid', 'paid')),
+  payment_utr text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (restaurant_id, order_number)
@@ -268,6 +273,15 @@ begin
 
   -- Always start new orders at 'received'
   new.status := 'received';
+  new.payment_status := 'unpaid';
+  if new.payment_method = 'upi' and coalesce(btrim(v_restaurant.upi_id), '') = '' then
+    new.payment_method := 'cod';
+  end if;
+  if new.payment_method = 'cod' then
+    new.payment_utr := null;
+  else
+    new.payment_utr := nullif(btrim(coalesce(new.payment_utr, '')), '');
+  end if;
 
   -- Enforce conditional checkout rules server-side
   if new.order_type = 'delivery' then
@@ -571,6 +585,9 @@ returns table (
   total_amount numeric,
   notes text,
   status text,
+  payment_method text,
+  payment_status text,
+  payment_utr text,
   created_at timestamptz,
   updated_at timestamptz
 )
@@ -594,6 +611,9 @@ as $$
     o.total_amount,
     o.notes,
     o.status,
+    o.payment_method,
+    o.payment_status,
+    o.payment_utr,
     o.created_at,
     o.updated_at
   from public.orders o
