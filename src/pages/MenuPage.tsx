@@ -10,11 +10,17 @@ import {
   Plus,
   Sparkles,
   Store,
+  Flame,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { MenuItem, Restaurant } from '../types/database';
 import { useCart } from '../contexts/CartContext';
 import { formatCurrency, isSubscriptionExpired } from '../lib/format';
+import {
+  getFeaturedRecommendations,
+  parseRecommendationsData,
+  type MenuRecommendationsData,
+} from '../lib/recommendations';
 import { DishModal } from '../components/DishModal';
 import { CartDrawer } from '../components/CartDrawer';
 import { Spinner } from '../components/ui/Spinner';
@@ -38,6 +44,10 @@ export function MenuPage() {
 
   const [selectedDish, setSelectedDish] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [recData, setRecData] = useState<MenuRecommendationsData>({
+    bestsellers: [],
+    pairs: [],
+  });
 
   useEffect(() => {
     if (slug) setActiveSlug(slug);
@@ -73,13 +83,18 @@ export function MenuPage() {
 
       setRestaurant(rest as Restaurant);
 
-      const { data: items, error: itemsErr } = await supabase
-        .from('menu_items')
-        .select('*')
-        .eq('restaurant_id', rest.id)
-        .order('sort_order', { ascending: true })
-        .order('category', { ascending: true })
-        .order('name', { ascending: true });
+      const [{ data: items, error: itemsErr }, { data: recsRaw }] = await Promise.all([
+        supabase
+          .from('menu_items')
+          .select('*')
+          .eq('restaurant_id', rest.id)
+          .order('sort_order', { ascending: true })
+          .order('category', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase.rpc('get_menu_recommendations', {
+          p_restaurant_slug: slug,
+        }),
+      ]);
 
       if (!active) return;
 
@@ -88,6 +103,7 @@ export function MenuPage() {
       } else {
         setMenuItems((items ?? []) as MenuItem[]);
       }
+      setRecData(parseRecommendationsData(recsRaw));
       setLoading(false);
     }
 
@@ -149,6 +165,19 @@ export function MenuPage() {
     });
     return ['All', ...Array.from(set)];
   }, [menuItems]);
+
+  const bestsellerIds = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const b of recData.bestsellers.slice(0, 3)) {
+      map.set(b.menu_item_id, b.order_count);
+    }
+    return map;
+  }, [recData.bestsellers]);
+
+  const featuredRecommendations = useMemo(
+    () => getFeaturedRecommendations(menuItems, recData, vegOnly, 4),
+    [menuItems, recData, vegOnly]
+  );
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -351,6 +380,58 @@ export function MenuPage() {
             </p>
           </div>
         )}
+
+        {/* Smart Recommended / Popular Strip (100% Free, Zero Paid API) */}
+        {selectedCategory === 'All' &&
+          !searchQuery.trim() &&
+          featuredRecommendations.length > 0 && (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-orange-700">
+                  <Sparkles className="h-3.5 w-3.5" /> Recommended For You
+                </h2>
+                <span className="text-[11px] text-slate-400">
+                  {recData.bestsellers.length > 0 ? 'Based on live orders' : 'Smart picks'}
+                </span>
+              </div>
+              <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1">
+                {featuredRecommendations.map(({ item, badge }) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={!isKitchenOpen}
+                    onClick={() => isKitchenOpen && setSelectedDish(item)}
+                    className="group shrink-0 w-44 rounded-2xl border border-orange-200/80 bg-gradient-to-br from-orange-50/70 via-white to-amber-50/50 p-2.5 text-left transition-all hover:border-orange-400 hover:shadow-sm cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-orange-600/10 px-2 py-0.5 text-[9px] font-extrabold text-orange-700 truncate">
+                        <Flame className="h-2.5 w-2.5 shrink-0" /> {badge}
+                      </span>
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          item.is_veg ? 'bg-emerald-600' : 'bg-rose-600'
+                        }`}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-xs font-bold text-slate-900 line-clamp-1">
+                      {item.name}
+                    </p>
+                    <div className="mt-1 flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-900">
+                        {formatCurrency(item.price, symbol)}
+                      </span>
+                      {isKitchenOpen && (
+                        <span className="rounded-md bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          + Add
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
         {filteredItems.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
             <Sparkles className="mx-auto h-8 w-8 text-slate-300" />
@@ -410,6 +491,11 @@ export function MenuPage() {
                         <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                           {item.category}
                         </span>
+                        {bestsellerIds.has(item.id) && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 px-1.5 py-0.5 text-[9px] font-extrabold text-orange-700">
+                            <Flame className="h-2.5 w-2.5" /> Bestseller
+                          </span>
+                        )}
                       </div>
                       <h2 className="mt-1 text-sm font-bold text-slate-900 leading-snug line-clamp-1">
                         {item.name}
@@ -512,6 +598,8 @@ export function MenuPage() {
         onClose={() => setCartOpen(false)}
         restaurant={restaurant}
         initialTable={tableFromQuery}
+        menuItems={menuItems}
+        recommendations={recData}
       />
     </div>
   );

@@ -18,14 +18,19 @@ import {
   CreditCard,
   Smartphone,
   Tag,
+  Sparkles,
 } from 'lucide-react';
-import type { OrderItem, OrderType, PaymentMethod, Restaurant } from '../types/database';
+import type { MenuItem, OrderItem, OrderType, PaymentMethod, Restaurant } from '../types/database';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { useCart } from '../contexts/CartContext';
 import { supabase } from '../lib/supabase';
 import { formatCurrency, generateOrderNumber } from '../lib/format';
 import { buildOrderWhatsAppUrl } from '../lib/whatsapp';
+import {
+  getCartUpsellRecommendations,
+  type MenuRecommendationsData,
+} from '../lib/recommendations';
 import {
   formatDistance,
   getCurrentPosition,
@@ -38,13 +43,22 @@ interface CartDrawerProps {
   onClose: () => void;
   restaurant: Restaurant;
   initialTable: string;
+  menuItems?: MenuItem[];
+  recommendations?: MenuRecommendationsData;
 }
 
 type GeoState = 'idle' | 'checking' | 'verified' | 'blocked' | 'error';
 
-export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDrawerProps) {
+export function CartDrawer({
+  open,
+  onClose,
+  restaurant,
+  initialTable,
+  menuItems = [],
+  recommendations = { bestsellers: [], pairs: [] },
+}: CartDrawerProps) {
   const navigate = useNavigate();
-  const { items, subtotal, updateQuantity, removeItem, clearCart } = useCart();
+  const { items, subtotal, addItem, updateQuantity, removeItem, clearCart } = useCart();
 
   const [orderType, setOrderType] = useState<OrderType>(initialTable ? 'dine_in' : 'dine_in');
   const [tableNumber, setTableNumber] = useState(initialTable);
@@ -425,6 +439,68 @@ export function CartDrawer({ open, onClose, restaurant, initialTable }: CartDraw
               </div>
             ))}
           </div>
+
+          {/* Smart Upsell Recommendations ("Complete Your Meal") */}
+          {(() => {
+            const upsells = getCartUpsellRecommendations(
+              menuItems,
+              items.map((i) => i.menu_item_id),
+              items,
+              recommendations,
+              3
+            );
+            if (upsells.length === 0) return null;
+            return (
+              <div className="bg-orange-50/50 px-5 py-3.5 space-y-2">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-orange-700">
+                  <Sparkles className="h-3.5 w-3.5" /> Complete Your Meal
+                </p>
+                <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
+                  {upsells.map(({ item, reason }) => (
+                    <div
+                      key={item.id}
+                      className="shrink-0 w-44 rounded-xl border border-orange-200 bg-white p-2.5 flex flex-col justify-between gap-2"
+                    >
+                      <div>
+                        <span className="inline-block rounded-full bg-orange-100 px-1.5 py-0.5 text-[9px] font-bold text-orange-700">
+                          {reason}
+                        </span>
+                        <p className="mt-1 text-xs font-bold text-slate-900 line-clamp-1">
+                          {item.name}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-extrabold text-slate-900">
+                          {formatCurrency(item.price, symbol)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            addItem({
+                              menu_item_id: item.id,
+                              name: item.name,
+                              base_price: Number(item.price),
+                              unit_price: Number(item.price),
+                              quantity: 1,
+                              image_url: item.image_url,
+                              is_veg: item.is_veg,
+                              customization: {
+                                add_ons: [],
+                                removed_ingredients: [],
+                              },
+                            })
+                          }
+                          className="inline-flex items-center gap-0.5 rounded-lg bg-orange-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-orange-700 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" /> Add
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Order Type Switcher */}
           <div className="p-5 space-y-4">

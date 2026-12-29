@@ -59,6 +59,7 @@ import {
 import { downloadCsv } from '../lib/csv';
 import { buildWhatsAppUrl } from '../lib/whatsapp';
 import { getCurrentPosition } from '../lib/haversine';
+import { computeAdminMenuInsights } from '../lib/recommendations';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
@@ -1381,6 +1382,125 @@ export function AdminPage() {
                 <Plus className="h-4 w-4" /> Add Menu Item
               </Button>
             </div>
+
+            {/* Smart Menu Insights Panel (100% Free • Computed from live orders) */}
+            {menuItems.length > 0 &&
+              (() => {
+                const insights = computeAdminMenuInsights(menuItems, orders);
+                return (
+                  <div className="rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50/80 via-white to-amber-50/50 p-4 sm:p-5 space-y-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-600 text-white">
+                          <Sparkles className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-900">
+                            Smart Menu Insights
+                          </h3>
+                          <p className="text-[11px] text-slate-500">
+                            Free live recommendations from {insights.totalOrdersAnalyzed} order
+                            {insights.totalOrdersAnalyzed === 1 ? '' : 's'} (zero paid API)
+                          </p>
+                        </div>
+                      </div>
+                      <Badge tone="emerald">Auto-Active on Menu &amp; Cart</Badge>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {/* Top Bestsellers */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+                        <p className="text-[11px] font-extrabold uppercase tracking-wide text-orange-700">
+                          Top Bestsellers
+                        </p>
+                        {insights.topSellers.length === 0 ? (
+                          <p className="text-xs text-slate-400">
+                            Waiting for your first orders to rank bestsellers.
+                          </p>
+                        ) : (
+                          <ul className="space-y-1.5">
+                            {insights.topSellers.map(({ item, qty, revenue }, idx) => (
+                              <li
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="font-semibold text-slate-800 truncate">
+                                  #{idx + 1} {item.name}
+                                </span>
+                                <span className="shrink-0 font-bold text-emerald-700">
+                                  {qty}× · {formatCurrency(revenue, symbol)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      {/* Best Combo / Bought Together */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+                        <p className="text-[11px] font-extrabold uppercase tracking-wide text-violet-700">
+                          Combo Suggestion
+                        </p>
+                        {insights.bestCombo ? (
+                          <div className="space-y-1">
+                            <p className="text-xs font-bold text-slate-900">
+                              {insights.bestCombo.itemA.name} + {insights.bestCombo.itemB.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Ordered together <strong>{insights.bestCombo.pairCount}×</strong> —
+                              promote this pair or discount it with a coupon!
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-400">
+                            When customers order 2+ dishes together, top combo ideas show up here.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Slow-Moving / 0 Orders */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+                        <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-700">
+                          Needs Attention (0 Orders)
+                        </p>
+                        {insights.slowMovers.length === 0 ? (
+                          <p className="text-xs text-emerald-700 font-semibold">
+                            Every available dish has received orders!
+                          </p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {insights.slowMovers.map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="truncate text-slate-700">{item.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditMenu(item)}
+                                  className="shrink-0 text-[10px] font-bold text-orange-600 hover:underline cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    {insights.tips.length > 0 && (
+                      <div className="rounded-xl bg-white/90 border border-orange-100 px-3.5 py-2.5 space-y-1">
+                        {insights.tips.map((tip, i) => (
+                          <p key={i} className="text-[11px] text-slate-700">
+                            💡 {tip}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
             {menuItems.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
