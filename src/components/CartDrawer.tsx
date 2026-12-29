@@ -43,6 +43,7 @@ interface CartDrawerProps {
   onClose: () => void;
   restaurant: Restaurant;
   initialTable: string;
+  initialOrderMode?: OrderType | null;
   menuItems?: MenuItem[];
   recommendations?: MenuRecommendationsData;
 }
@@ -54,13 +55,30 @@ export function CartDrawer({
   onClose,
   restaurant,
   initialTable,
+  initialOrderMode = null,
   menuItems = [],
   recommendations = { bestsellers: [], pairs: [] },
 }: CartDrawerProps) {
   const navigate = useNavigate();
   const { items, subtotal, addItem, updateQuantity, removeItem, clearCart } = useCart();
 
-  const [orderType, setOrderType] = useState<OrderType>(initialTable ? 'dine_in' : 'dine_in');
+  const resolveInitialOrderType = (): OrderType => {
+    if (initialOrderMode === 'delivery' && restaurant.enable_delivery !== false) return 'delivery';
+    if (initialOrderMode === 'takeaway' && restaurant.enable_takeaway !== false) return 'takeaway';
+    if (
+      (initialOrderMode === 'dine_in' || Boolean(initialTable)) &&
+      restaurant.enable_dine_in !== false
+    ) {
+      return 'dine_in';
+    }
+    // No ?table= or ?mode= (e.g. Facebook / WhatsApp / general QR link):
+    // Default to Delivery or Takeaway first so remote customers don't hit the 150m GPS lock!
+    if (restaurant.enable_delivery !== false) return 'delivery';
+    if (restaurant.enable_takeaway !== false) return 'takeaway';
+    return 'dine_in';
+  };
+
+  const [orderType, setOrderType] = useState<OrderType>(resolveInitialOrderType);
   const [tableNumber, setTableNumber] = useState(initialTable);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -101,6 +119,11 @@ export function CartDrawer({
       setTableNumber(initialTable);
     }
   }, [initialTable]);
+
+  useEffect(() => {
+    setOrderType(resolveInitialOrderType());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOrderMode, initialTable]);
 
   // Clear stale geolocation errors when user changes order type
   useEffect(() => {

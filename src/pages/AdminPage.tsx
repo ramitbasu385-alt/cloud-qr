@@ -969,7 +969,7 @@ export function AdminPage() {
               </Button>
             </Link>
             <Button variant="secondary" size="sm" onClick={openQrModal}>
-              <QrCode className="h-4 w-4 text-orange-600" /> Table QR
+              <QrCode className="h-4 w-4 text-orange-600" /> QR &amp; Share
             </Button>
             <Link to={`/${restaurant.slug}/menu`} target="_blank">
               <Button variant="secondary" size="sm">
@@ -2555,12 +2555,15 @@ export function AdminPage() {
         </form>
       </Modal>
 
-      {/* Printable Table QR Modal */}
+      {/* Printable QR & Share Kit Modal */}
       <RestaurantQRModal
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         slug={restaurant.slug}
         restaurantName={restaurant.name}
+        enableDineIn={restaurant.enable_dine_in !== false}
+        enableTakeaway={restaurant.enable_takeaway !== false}
+        enableDelivery={restaurant.enable_delivery !== false}
       />
     </div>
   );

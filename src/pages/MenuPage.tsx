@@ -13,7 +13,7 @@ import {
   Flame,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { MenuItem, Restaurant } from '../types/database';
+import type { MenuItem, OrderType, Restaurant } from '../types/database';
 import { useCart } from '../contexts/CartContext';
 import { formatCurrency, isSubscriptionExpired } from '../lib/format';
 import {
@@ -30,6 +30,11 @@ export function MenuPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const [searchParams] = useSearchParams();
   const tableFromQuery = searchParams.get('table') ?? '';
+  const rawMode = (searchParams.get('mode') ?? '').toLowerCase();
+  const modeFromQuery: OrderType | null =
+    rawMode === 'delivery' || rawMode === 'takeaway' || rawMode === 'dine_in'
+      ? (rawMode as OrderType)
+      : null;
 
   const { setActiveSlug, itemCount, subtotal } = useCart();
 
@@ -273,6 +278,16 @@ export function MenuPage() {
                 {isKitchenOpen && tableFromQuery && allowDineIn && (
                   <Badge tone="orange" className="font-bold">
                     <UtensilsCrossed className="h-3 w-3" /> Table #{tableFromQuery}
+                  </Badge>
+                )}
+                {isKitchenOpen && !tableFromQuery && modeFromQuery === 'delivery' && allowDelivery && (
+                  <Badge tone="violet" className="font-bold">
+                    <Bike className="h-3 w-3" /> Delivery Order
+                  </Badge>
+                )}
+                {isKitchenOpen && !tableFromQuery && modeFromQuery === 'takeaway' && allowTakeaway && (
+                  <Badge tone="sky" className="font-bold">
+                    <Clock className="h-3 w-3" /> Takeaway Order
                   </Badge>
                 )}
               </div>
@@ -598,6 +613,7 @@ export function MenuPage() {
         onClose={() => setCartOpen(false)}
         restaurant={restaurant}
         initialTable={tableFromQuery}
+        initialOrderMode={modeFromQuery}
         menuItems={menuItems}
         recommendations={recData}
       />

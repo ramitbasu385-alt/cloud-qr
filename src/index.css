@@ -220,3 +220,20 @@
     animation: none !important;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #cloudqr-printable-card,
+  #cloudqr-printable-card * {
+    visibility: visible !important;
+  }
+  #cloudqr-printable-card {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: auto !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+}
