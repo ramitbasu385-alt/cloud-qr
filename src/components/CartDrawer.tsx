@@ -937,6 +937,30 @@ export function CartDrawer({
                   Order is saved in the restaurant system and opens WhatsApp ready to send.
                 </p>
               )}
+
+              <p className="text-center text-[10px] leading-relaxed text-slate-400 pt-1">
+                By placing this order, you agree to share your details with{' '}
+                <span className="font-semibold text-slate-500">{restaurant.name}</span> to fulfill
+                your order and accept our{' '}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-orange-600"
+                >
+                  Privacy Policy
+                </a>{' '}
+                &amp;{' '}
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-orange-600"
+                >
+                  Terms
+                </a>
+                .
+              </p>
             </div>
           </div>
         </form>

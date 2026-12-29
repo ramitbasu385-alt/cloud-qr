@@ -849,7 +849,14 @@ export function HomePage() {
             Cloud <span className="text-orange-400">QR</span>
           </p>
           <p>© {new Date().getFullYear()} Cloud QR. Smart QR Ordering &amp; Kitchen Display Platform.</p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <Link to="/privacy" className="text-slate-400 hover:text-orange-400 transition-colors">
+              Privacy
+            </Link>
+            <Link to="/terms" className="text-slate-400 hover:text-orange-400 transition-colors">
+              Terms
+            </Link>
+            <span className="text-slate-700">|</span>
             <Link to="/login" className="text-slate-300 hover:text-orange-400">
               Restaurant Sign In
             </Link>

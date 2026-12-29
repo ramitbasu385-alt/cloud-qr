@@ -370,6 +370,18 @@ export function LoginPage() {
                 {mode === 'signin' ? 'Sign In' : 'Create Account & Restaurant'}
               </Button>
 
+              <p className="text-center text-[11px] text-slate-400">
+                By continuing, you agree to our{' '}
+                <Link to="/terms" className="underline hover:text-orange-600">
+                  Terms
+                </Link>{' '}
+                &amp;{' '}
+                <Link to="/privacy" className="underline hover:text-orange-600">
+                  Privacy Policy
+                </Link>
+                .
+              </p>
+
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <Link to="/" className="hover:text-orange-600">
                   ← Back to Cloud QR Home

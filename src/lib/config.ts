@@ -13,6 +13,8 @@ export const SAAS_CONFIG = {
     /\D/g,
     ''
   ),
+  /** Privacy / Grievance / Support contact email. */
+  supportEmail: (import.meta.env.VITE_SUPPORT_EMAIL as string | undefined) || 'ramitbasu385@gmail.com',
 };
 
 /**
